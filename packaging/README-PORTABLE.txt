@@ -1,7 +1,7 @@
-WiFi Switcher 1.0.0 - Windows x64
+WiFi Switcher 1.1.0 - Windows x64
 
 INSTALASI
-Jalankan WiFiSwitcher-1.0.0-Setup-x64.exe untuk memasang aplikasi,
+Jalankan WiFiSwitcher-1.1.0-Setup-x64.exe untuk memasang aplikasi,
 shortcut Start Menu, serta uninstaller. Shortcut desktop bersifat opsional.
 Pemasangan hanya untuk pengguna saat ini, tanpa hak administrator.
 Lokasi default: %LocalAppData%\Programs\WiFiSwitcher.
@@ -11,18 +11,28 @@ VERSI PORTABLE
 Ekstrak seluruh ZIP, lalu jalankan WiFiSwitcher.exe. Tidak perlu memasang .NET.
 
 PEMAKAIAN
+Widget ringkas menampilkan nama WiFi dan status koneksi.
+Klik panah untuk membuka panel. Kursor yang lewat tidak membuka panel.
 1. Buka Pengaturan, pilih adapter, lalu centang profil WiFi yang sudah tersimpan.
 2. Isi nomor unik dan nama tampilan, lalu Simpan.
-3. Klik nomor untuk terhubung, atau Switch untuk berpindah sesuai urutan nomor.
-4. Geser judul widget; Pin mengatur Selalu di atas. Tombol minus menyembunyikan
-   widget ke tray. Gunakan tray > Keluar untuk menutup aplikasi sepenuhnya.
+3. Pilih kartu profil, lalu klik Alihkan ke ... untuk menghubungkan.
+   Dipilih berarti menunggu konfirmasi; Terhubung berarti dikonfirmasi Windows.
+4. Geser nama WiFi atau judul panel untuk memindahkan widget.
+   Klik kanan > Posisi widget: Kiri tengah, Tengah atas, atau Kanan tengah.
+   Posisi disimpan dan dipulihkan ketika aplikasi dibuka kembali.
+5. Escape atau berpindah aplikasi meringkas panel. Pin mengatur Selalu di atas.
+   Tombol minus menyembunyikan widget ke tray. Tray > Keluar menutup aplikasi.
+Daftar profil yang panjang dapat digulir. Jika belum ada profil, klik Tambah profil.
+Pintasan global tetap langsung menghubungkan profil jika diaktifkan di Pengaturan.
 
 AUTO SWITCH (OFF secara default)
 Buka Pengaturan > Aturan aplikasi, tambah aplikasi berjalan atau Browse .exe,
 pilih target WiFi, centang Aktif dan aktifkan Auto Switch jika diperlukan.
-Klik manual menjeda otomatisasi; gunakan Resume untuk melanjutkan.
+Mengonfirmasi Alihkan atau memakai pintasan jaringan menjeda otomatisasi.
+Memilih kartu saja tidak mengganti jaringan atau menjeda otomatisasi.
+Gunakan Jeda/Lanjut untuk mengatur otomatisasi selama sesi aplikasi.
 Pergantian WiFi berlaku untuk seluruh komputer dan dapat memutus koneksi SQL,
-VPN, API atau download. Gunakan Pause sebelum pekerjaan penting.
+VPN, API atau download. Gunakan Jeda sebelum pekerjaan penting.
 
 KONFIGURASI DAN UNINSTALL
 Pengaturan disimpan di %LocalAppData%\WiFiSwitcher\settings.json.

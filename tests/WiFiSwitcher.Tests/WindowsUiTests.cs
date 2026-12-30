@@ -14,6 +14,487 @@ namespace WiFiSwitcher.Tests;
 
 public sealed class WindowsUiTests
 {
+    static WindowsUiTests() => Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CompactToggleKeepsFocusDrawingInsideTheSwitch(bool isChecked) => OnSta(() =>
+    {
+        using var form = new Form
+        {
+            FormBorderStyle = FormBorderStyle.None, ShowInTaskbar = false,
+            BackColor = CapsuleDrawing.Background, Font = new Font("Segoe UI", 9)
+        };
+        using var toggle = new CapsuleToggle { Checked = isChecked, BackColor = CapsuleDrawing.Background };
+        form.Controls.Add(toggle);
+        form.Show();
+        Application.DoEvents();
+        var scale = toggle.DeviceDpi / 96f;
+        form.ClientSize = new Size((int)(100 * scale), (int)(56 * scale));
+        toggle.Bounds = new Rectangle((int)(16 * scale), (int)(16 * scale), (int)(42 * scale), (int)(22 * scale));
+        Assert.True(toggle.Focus());
+        SendMessage(toggle.Handle, 0x0127, (IntPtr)0x10002, IntPtr.Zero);
+        using var rendered = new Bitmap(toggle.Width, toggle.Height);
+        toggle.DrawToBitmap(rendered, toggle.ClientRectangle);
+        SaveScreenshot(form, isChecked ? "toggle-focused-on.png" : "toggle-focused-off.png");
+        var clearMargin = (int)Math.Round(2 * scale);
+        for (var y = 0; y < toggle.Height; y++)
+            for (var x = 0; x < clearMargin; x++)
+            {
+                Assert.Equal(toggle.BackColor.ToArgb(), rendered.GetPixel(x, y).ToArgb());
+                Assert.Equal(toggle.BackColor.ToArgb(), rendered.GetPixel(toggle.Width - 1 - x, y).ToArgb());
+            }
+        Assert.Equal("Auto Switch", toggle.AccessibleName);
+        Assert.Equal(isChecked, toggle.Checked);
+        form.Close();
+    });
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr SendMessage(IntPtr window, int message, IntPtr wParam, IntPtr lParam);
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void CardSelectionRequiresConfirmationAndOnlyHighlightsVerifiedConnection(bool failFirstAttempt) => OnSta(() =>
+    {
+        var fake = new FakeWiFiAdapter
+        {
+            Status = new(FakeWiFiAdapter.AdapterId, ConnectionState.Connected, "Profile-A", "Office WiFi")
+        };
+        var settings = fake.Settings();
+        settings.Networks[0].DisplayName = "Internet";
+        settings.Networks[1].DisplayName = "Development";
+        settings.Networks[2].DisplayName = "Hotspot";
+        var wifi = new WiFiService(fake);
+        using var hotkeys = new HotkeyService();
+        using var form = new FloatingWidgetForm(wifi, new MemoryConfiguration(settings), new(wifi), hotkeys, new(), new(settings), new FakeForegroundMonitor());
+        Exception? failure = null;
+        form.Shown += (_, _) => form.BeginInvoke(async () =>
+        {
+            try
+            {
+                ExpandNotch(form);
+                var cards = Descendants(form).OfType<NetworkButton>().ToList();
+                var internet = cards.Single(b => b.Assignment.Number == 1);
+                var development = cards.Single(b => b.Assignment.Number == 2);
+                var confirm = Descendants(form).OfType<Button>().Single(b => b.Name == "SwitchNetworkButton");
+                Assert.False(confirm.Enabled);
+                development.PerformClick();
+                Assert.True(development.IsSelected);
+                Assert.False(development.IsActive);
+                Assert.True(internet.IsActive);
+                Assert.Empty(fake.Requests);
+                Assert.All(cards, card => Assert.Equal(cards[0].Top, card.Top));
+                Assert.False(((FlowLayoutPanel)internet.Parent!).VerticalScroll.Visible);
+                Assert.Equal("Alihkan ke Development", confirm.Text);
+                Assert.True(confirm.Enabled);
+                SaveScreenshot(form, "figma-expanded-manual.png");
+                if (failFirstAttempt) fake.RequestError = new InvalidOperationException("Koneksi ditolak Windows.");
+                confirm.PerformClick();
+                if (failFirstAttempt)
+                {
+                    await WaitUntilAsync(() => confirm.Enabled);
+                    Assert.False(development.IsActive);
+                    Assert.True(development.IsSelected);
+                    Assert.Single(fake.Requests);
+                    SaveScreenshot(form, "figma-connection-failed.png");
+                    fake.RequestError = null;
+                    confirm.PerformClick();
+                }
+                await WaitUntilAsync(() => development.IsActive);
+                Assert.False(internet.IsActive);
+                Assert.False(confirm.Enabled);
+                Assert.Equal("Terhubung", confirm.Text);
+                Assert.Equal(failFirstAttempt ? 2 : 1, fake.Requests.Count);
+                Assert.All(fake.Requests, request => Assert.Equal("Profile-B", request.ProfileName));
+            }
+            catch (Exception ex) { failure = ex; }
+            finally { form.Close(); }
+        });
+        Application.Run(form);
+        if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
+    });
+
+    [Fact]
+    public void RemovingSelectedProfileClearsThePendingChoice() => OnSta(() =>
+    {
+        var fake = new FakeWiFiAdapter();
+        var settings = fake.Settings();
+        var wifi = new WiFiService(fake);
+        using var hotkeys = new HotkeyService();
+        using var form = new FloatingWidgetForm(wifi, new MemoryConfiguration(settings), new(wifi), hotkeys, new(), new(settings), new FakeForegroundMonitor());
+        form.Show();
+        Application.DoEvents();
+        ExpandNotch(form);
+        Descendants(form).OfType<NetworkButton>().Single(b => b.Assignment.Number == 2).PerformClick();
+        fake.Profiles.RemoveAll(p => p.ProfileName == "Profile-B");
+        Descendants(form).OfType<Button>().Single(b => b.Text == "Perbarui").PerformClick();
+        Application.DoEvents();
+        var confirm = Descendants(form).OfType<Button>().Single(b => b.Name == "SwitchNetworkButton");
+        Assert.False(confirm.Enabled);
+        Assert.Equal("Alihkan", confirm.Text);
+        Assert.DoesNotContain(Descendants(form).OfType<NetworkButton>(), b => b.IsSelected);
+        Assert.Empty(fake.Requests);
+        form.Close();
+    });
+
+    [Fact]
+    public void AutomaticModeShowsTheApplicationAndItsTargetProfile() => OnSta(() =>
+    {
+        var fake = new FakeWiFiAdapter
+        {
+            Status = new(FakeWiFiAdapter.AdapterId, ConnectionState.Connected, "Profile-B", "Development WiFi")
+        };
+        var settings = fake.Settings();
+        settings.Networks[0].DisplayName = "Internet";
+        settings.Networks[1].DisplayName = "Development";
+        settings.Networks[2].DisplayName = "Hotspot";
+        settings.AutoSwitch.Enabled = settings.AutoSwitch.ConnectionImpactAcknowledged = true;
+        var rule = AutoSwitchTests.Rule(AutoSwitchTests.Sql, "Profile-B");
+        rule.DisplayName = "SSMS";
+        settings.AutoSwitch.Rules.Add(rule);
+        var monitor = new FakeForegroundMonitor();
+        monitor.Focus(AutoSwitchTests.Sql);
+        var wifi = new WiFiService(fake);
+        using var hotkeys = new HotkeyService();
+        using var form = new FloatingWidgetForm(wifi, new MemoryConfiguration(settings), new(wifi), hotkeys, new(), new(settings), monitor, new ManualTimeProvider());
+        form.Show();
+        Application.DoEvents();
+        ExpandNotch(form);
+        Assert.True(Descendants(form).OfType<CheckBox>().Single(c => c.Name == "AutoSwitchToggle").Checked);
+        Assert.Equal("SSMS → Development", Descendants(form).OfType<Label>().Single(l => l.Name == "AutoSwitchStatus").Text);
+        Assert.True(Descendants(form).OfType<NetworkButton>().Single(b => b.Assignment.Number == 2).IsActive);
+        var cards = Descendants(form).OfType<NetworkButton>().ToList();
+        Assert.All(cards, card => Assert.Equal(cards[0].Top, card.Top));
+        Assert.False(((FlowLayoutPanel)cards[0].Parent!).VerticalScroll.Visible);
+        SaveScreenshot(form, "figma-expanded-auto.png");
+        Assert.Empty(fake.Requests);
+        form.Close();
+    });
+
+    [Fact]
+    public void ExpandedPanelScalesButtonsWithTextAndSeparatesAutomation() => OnSta(() =>
+    {
+        var fake = new FakeWiFiAdapter();
+        var settings = fake.Settings();
+        var wifi = new WiFiService(fake);
+        using var hotkeys = new HotkeyService();
+        using var form = new FloatingWidgetForm(wifi, new MemoryConfiguration(settings), new(wifi), hotkeys, new(), new(settings), new FakeForegroundMonitor());
+        form.Show();
+        Application.DoEvents();
+        ExpandNotch(form);
+        var controls = Descendants(form).ToList();
+        var actions = controls.Single(c => c.Name == "WidgetActions");
+        var automation = controls.Single(c => c.Name == "WidgetAutomation");
+        Assert.True(actions.Bottom <= automation.Top);
+        var scale = form.DeviceDpi / 96f;
+        Assert.Equal((int)Math.Round(16 * scale), form.Padding.Left);
+        Assert.Equal((int)Math.Round(12 * scale), form.Padding.Top);
+        foreach (var button in controls.OfType<Button>().Where(b => b.Visible && b is not NetworkButton && b.Name != "NotchToggle"))
+        {
+            var text = TextRenderer.MeasureText(button.Text, button.Font, Size.Empty,
+                TextFormatFlags.SingleLine | TextFormatFlags.NoPrefix | TextFormatFlags.NoPadding);
+            var padding = (button.Width < 48 * scale ? 4 : 8) * scale;
+            Assert.True(button.Width >= text.Width + padding * 2,
+                $"Clipped text at {form.DeviceDpi} DPI: {button.Text}, button {button.Size}, text {text}.");
+            Assert.True(button.Height >= button.Font.Height + 4 * scale);
+        }
+        var toggle = controls.OfType<CheckBox>().Single(c => c.Name == "AutoSwitchToggle");
+        Assert.Same(automation, toggle.Parent);
+        Assert.All(actions.Controls.Cast<Control>(), c => Assert.True(c.Bounds.Right <= actions.ClientSize.Width));
+        SaveScreenshot(form, $"notch-panel-{form.DeviceDpi}-dpi.png");
+        form.Close();
+        Assert.Empty(fake.Requests);
+    });
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void NotchStartsCompactAtTopCenterAndTogglesWithoutChangingWiFi(bool connected) => OnSta(() =>
+    {
+        var fake = new FakeWiFiAdapter
+        {
+            Status = connected ? new(FakeWiFiAdapter.AdapterId, ConnectionState.Connected, "Profile-A", "Office WiFi")
+                : new(FakeWiFiAdapter.AdapterId, ConnectionState.Disconnected)
+        };
+        var settings = fake.Settings();
+        settings.WidgetPosition = null;
+        var wifi = new WiFiService(fake);
+        using var hotkeys = new HotkeyService();
+        using var form = new FloatingWidgetForm(wifi, new MemoryConfiguration(settings), new(wifi), hotkeys, new(), new(settings), new FakeForegroundMonitor());
+        form.Show();
+        Application.DoEvents();
+        var toggle = Descendants(form).OfType<Button>().Single(b => b.Name == "NotchToggle");
+        var compactSize = form.Size;
+        var area = Screen.FromControl(form).WorkingArea;
+        Assert.Equal(WindowHelper.NotchPosition(area, form.Size), form.Location);
+        Assert.True(form.TopMost);
+        Assert.False(form.ShowInTaskbar);
+        Assert.Equal(connected ? "Office WiFi" : "WiFi terputus", toggle.Text);
+        Assert.Equal(Padding.Empty, form.Padding);
+        Assert.Equal(toggle.Height, form.ClientSize.Height);
+        Assert.All(Descendants(form).OfType<NetworkButton>(), b => Assert.False(b.Visible));
+        SaveScreenshot(form, connected ? "figma-collapsed-connected.png" : "figma-collapsed-disconnected.png");
+        toggle.PerformClick();
+        Assert.True(form.Width > compactSize.Width);
+        Assert.True(form.Height > compactSize.Height);
+        Assert.Equal(WindowHelper.NotchPosition(area, form.Size), form.Location);
+        Assert.All(Descendants(form).OfType<NetworkButton>(), b => Assert.True(b.Visible));
+        CollapseNotch(form);
+        Assert.Equal(compactSize, form.Size);
+        Assert.Equal(WindowHelper.NotchPosition(area, compactSize), form.Location);
+        Assert.All(Descendants(form).OfType<NetworkButton>(), b => Assert.False(b.Visible));
+        ExpandNotch(form);
+        CollapseNotch(form);
+        Assert.Equal(compactSize, form.Size);
+        form.Close();
+        Assert.Empty(fake.Requests);
+    });
+
+    [Fact]
+    public void HoverKeepsTheWidgetCompactAndSwitchingAppsCollapsesThePanel() => OnSta(() =>
+    {
+        var fake = new FakeWiFiAdapter();
+        var settings = fake.Settings();
+        var wifi = new WiFiService(fake);
+        using var hotkeys = new HotkeyService();
+        using var form = new FloatingWidgetForm(wifi, new MemoryConfiguration(settings), new(wifi), hotkeys, new(), new(settings), new FakeForegroundMonitor());
+        var originalCursor = Cursor.Position;
+        Exception? failure = null;
+        form.Shown += (_, _) => form.BeginInvoke(async () =>
+        {
+            using var other = new Form { ShowInTaskbar = false, StartPosition = FormStartPosition.Manual,
+                Bounds = new Rectangle(Screen.FromControl(form).WorkingArea.Left, form.Bottom + 100, 160, 100) };
+            try
+            {
+                other.Show();
+                other.Activate();
+                var compactSize = form.Size;
+                Cursor.Position = new Point(other.Left + 40, other.Top + 40);
+                await Task.Delay(150);
+                Cursor.Position = new Point(form.Left + form.Width / 2, form.Top + form.Height / 2);
+                await Task.Delay(300);
+                Assert.Equal(compactSize, form.Size);
+                Assert.False(form.ContainsFocus);
+                ExpandNotch(form);
+                await WaitUntilAsync(() => form.ContainsFocus);
+                Assert.True(form.Height > compactSize.Height);
+                other.Activate();
+                await WaitUntilAsync(() => form.Size == compactSize);
+                await Task.Delay(150);
+                Assert.Equal(compactSize, form.Size);
+                Assert.Empty(fake.Requests);
+            }
+            catch (Exception ex) { failure = ex; }
+            finally { Cursor.Position = originalCursor; form.Close(); }
+        });
+        Application.Run(form);
+        if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
+    });
+
+    [Theory]
+    [InlineData(0, 0, 1920, 1080)]
+    [InlineData(-1920, 40, 1920, 1040)]
+    [InlineData(1920, -1080, 2560, 1080)]
+    public void NotchCentersOnTheChosenMonitor(int x, int y, int width, int height)
+    {
+        var area = new Rectangle(x, y, width, height);
+        foreach (var size in new[] { new Size(320, 40), new Size(640, 280) })
+        {
+            var location = WindowHelper.NotchPosition(area, size);
+            Assert.Equal(y, location.Y);
+            Assert.Equal(x + (width - size.Width) / 2, location.X);
+            Assert.True(area.Contains(new Rectangle(location, size)));
+        }
+    }
+
+    [Theory]
+    [InlineData(0, 0, 1920, 1080)]
+    [InlineData(-1920, 40, 1920, 1040)]
+    [InlineData(1920, -1080, 2560, 1080)]
+    public void FloatingPositionsStayOnScreenAndPreserveTheCompactAnchor(int x, int y, int width, int height)
+    {
+        var area = new Rectangle(x, y, width, height);
+        var compact = new Size(300, 36);
+        foreach (var alignment in new[] { HorizontalAlignment.Left, HorizontalAlignment.Center, HorizontalAlignment.Right })
+        {
+            var position = WindowHelper.DockPosition(area, compact, alignment, 12);
+            var collapsed = WindowHelper.FloatingPosition(area, compact, compact.Width, position);
+            Assert.Equal(new Point(position.X, position.Y), collapsed);
+            Assert.True(area.Contains(new Rectangle(collapsed, compact)));
+            var expanded = WindowHelper.FloatingPosition(area, new Size(440, 300), compact.Width, position);
+            Assert.True(area.Contains(new Rectangle(expanded, new Size(440, 300))));
+            Assert.Equal(collapsed, WindowHelper.FloatingPosition(area, compact, compact.Width, position));
+            Assert.Equal(alignment == HorizontalAlignment.Center ? y + 12 : y + (height - compact.Height) / 2, position.Y);
+        }
+        var restored = WindowHelper.FloatingPosition(area, compact, compact.Width, new(-100000, 100000));
+        Assert.True(area.Contains(new Rectangle(restored, compact)));
+    }
+
+    [Theory]
+    [InlineData(HorizontalAlignment.Left, "Kiri tengah")]
+    [InlineData(HorizontalAlignment.Center, "Tengah atas")]
+    [InlineData(HorizontalAlignment.Right, "Kanan tengah")]
+    public void PositionPresetsAreSavedAndRestoredAfterOpeningThePanel(HorizontalAlignment alignment, string menuText) => OnSta(() =>
+    {
+        var fake = new FakeWiFiAdapter();
+        var settings = fake.Settings();
+        var configuration = new MemoryConfiguration(settings);
+        var wifi = new WiFiService(fake);
+        using var hotkeys = new HotkeyService();
+        using var form = new FloatingWidgetForm(wifi, configuration, new(wifi), hotkeys, new(), new(settings), new FakeForegroundMonitor());
+        form.Show();
+        Application.DoEvents();
+        var positions = form.ContextMenuStrip!.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Posisi widget");
+        positions.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == menuText).PerformClick();
+        var area = Screen.FromControl(form).WorkingArea;
+        var compactSize = form.Size;
+        var target = WindowHelper.DockPosition(area, compactSize, alignment, (int)Math.Round(12 * form.DeviceDpi / 96f));
+        Assert.Equal(target, configuration.Settings.WidgetPosition);
+        Assert.Equal(new Point(target.X, target.Y), form.Location);
+        ExpandNotch(form);
+        Assert.Equal(WindowHelper.FloatingPosition(area, form.Size, compactSize.Width, target), form.Location);
+        CollapseNotch(form);
+        Assert.Equal(new Point(target.X, target.Y), form.Location);
+        form.Close();
+        using var restoredHotkeys = new HotkeyService();
+        using var restored = new FloatingWidgetForm(wifi, configuration, new(wifi), restoredHotkeys, new(), configuration.Load(), new FakeForegroundMonitor());
+        restored.Show();
+        Application.DoEvents();
+        Assert.Equal(new Point(target.X, target.Y), restored.Location);
+        restored.Close();
+        Assert.Empty(fake.Requests);
+    });
+
+    [Fact]
+    public void MovingTheWidgetSavesItsPositionWithoutDriftingWhenExpanded() => OnSta(() =>
+    {
+        var fake = new FakeWiFiAdapter();
+        var settings = fake.Settings();
+        var configuration = new MemoryConfiguration(settings);
+        var wifi = new WiFiService(fake);
+        using var hotkeys = new HotkeyService();
+        using var form = new FloatingWidgetForm(wifi, configuration, new(wifi), hotkeys, new(), new(settings), new FakeForegroundMonitor());
+        form.Show();
+        Application.DoEvents();
+        var area = Screen.FromControl(form).WorkingArea;
+        var target = new Point(area.Left + 24, area.Top + (area.Height - form.Height) / 2);
+        var compactSize = form.Size;
+        form.Location = target;
+        SendMessage(form.Handle, 0x0232, IntPtr.Zero, IntPtr.Zero);
+        Assert.Equal(new WidgetPosition(target.X, target.Y), configuration.Settings.WidgetPosition);
+        ExpandNotch(form);
+        SendMessage(form.Handle, 0x0232, IntPtr.Zero, IntPtr.Zero);
+        var saved = configuration.Settings.WidgetPosition!;
+        var expected = WindowHelper.FloatingPosition(area, compactSize, compactSize.Width, saved);
+        CollapseNotch(form);
+        Assert.Equal(expected, form.Location);
+        ExpandNotch(form);
+        CollapseNotch(form);
+        Assert.Equal(expected, form.Location);
+        form.Close();
+        Assert.Empty(fake.Requests);
+    });
+
+    [Fact]
+    public void CollapsingLeavesOnlyTheCapsuleWindowAndNoExtraRectangleBelowIt() => OnSta(() =>
+    {
+        var fake = new FakeWiFiAdapter();
+        var settings = fake.Settings();
+        var wifi = new WiFiService(fake);
+        using var hotkeys = new HotkeyService();
+        using var form = new FloatingWidgetForm(wifi, new MemoryConfiguration(settings), new(wifi), hotkeys, new(), new(settings), new FakeForegroundMonitor());
+        form.Show();
+        Application.DoEvents();
+        for (var i = 0; i < 3; i++)
+        {
+            ExpandNotch(form);
+            CollapseNotch(form);
+            Application.DoEvents();
+            var header = Descendants(form).OfType<Button>().Single(b => b.Name == "NotchToggle");
+            Assert.True(GetWindowRect(form.Handle, out var window));
+            Assert.True(GetClientRect(form.Handle, out var client));
+            Assert.Equal(header.Height, window.Bottom - window.Top);
+            Assert.Equal(header.Height, client.Bottom - client.Top);
+            Assert.Equal(form.Width, window.Right - window.Left);
+            Assert.Equal(Padding.Empty, form.Padding);
+            Assert.False(form.Region!.IsVisible(form.Width / 2, header.Height + 1));
+            Assert.All(Descendants(form).OfType<NetworkButton>(), card => Assert.False(card.Visible));
+        }
+        SaveScreenshot(form, "movable-capsule.png");
+        form.Close();
+    });
+
+    [StructLayout(LayoutKind.Sequential)]
+    private struct NativeRectangle { public int Left, Top, Right, Bottom; }
+
+    [DllImport("user32.dll")]
+    private static extern bool GetWindowRect(IntPtr window, out NativeRectangle bounds);
+
+    [DllImport("user32.dll")]
+    private static extern bool GetClientRect(IntPtr window, out NativeRectangle bounds);
+
+    [Theory]
+    [InlineData(0)]
+    [InlineData(3)]
+    [InlineData(13)]
+    public void ExpandedNotchKeepsActionsVisibleAndUsesRoundedHitRegions(int profileCount) => OnSta(() =>
+    {
+        var fake = new FakeWiFiAdapter();
+        for (var i = 4; i <= profileCount; i++) fake.Profiles.Add(new(FakeWiFiAdapter.AdapterId, $"Profile-{i}"));
+        fake.Status = profileCount == 0 ? new(FakeWiFiAdapter.AdapterId, ConnectionState.Disconnected)
+            : new(FakeWiFiAdapter.AdapterId, ConnectionState.Connected, "Profile-A", "Office WiFi");
+        var settings = fake.Settings();
+        settings.Networks[0].DisplayName = "Internet";
+        settings.Networks[1].DisplayName = "Development";
+        settings.Networks[2].DisplayName = "Hotspot";
+        if (profileCount == 0) settings.Networks.ForEach(n => n.Enabled = false);
+        var wifi = new WiFiService(fake);
+        using var hotkeys = new HotkeyService();
+        using var form = new FloatingWidgetForm(wifi, new MemoryConfiguration(settings), new(wifi), hotkeys, new(), new(settings), new FakeForegroundMonitor());
+        form.Show();
+        ExpandNotch(form);
+        Application.DoEvents();
+        Assert.NotNull(form.Region);
+        Assert.False(form.Region.IsVisible(0, 0));
+        Assert.True(form.Region.IsVisible(form.Width / 2, form.Height / 2));
+        var controls = Descendants(form).ToList();
+        Assert.Equal(profileCount, controls.OfType<NetworkButton>().Count());
+        var firstRow = controls.OfType<NetworkButton>().Take(3).ToList();
+        if (firstRow.Count > 0)
+        {
+            Assert.All(firstRow, card => Assert.Equal(firstRow[0].Top, card.Top));
+            Assert.All(firstRow, card => Assert.True(card.Parent!.ClientRectangle.Contains(card.Bounds)));
+            Assert.Equal(profileCount > 9, ((FlowLayoutPanel)firstRow[0].Parent!).VerticalScroll.Visible);
+        }
+        Assert.Equal(profileCount == 0, controls.Single(c => c.Name == "EmptyNetworksMessage").Visible);
+        foreach (var headerItem in controls.Where(c => c.Name == "ApplicationLogo" || c is ConnectionIndicator))
+        {
+            for (var item = headerItem; item.Parent is not null && item.Parent != form; item = item.Parent)
+                Assert.True(item.Parent.ClientRectangle.Contains(item.Bounds), $"Header clipped: {headerItem.Name}, {item.Bounds}.");
+        }
+        foreach (var button in controls.OfType<Button>().Where(b => b.Visible && b is not NetworkButton && b.Name != "NotchToggle"))
+        {
+            Assert.True(button.Visible);
+            var bounds = form.RectangleToClient(button.RectangleToScreen(button.ClientRectangle));
+            Assert.True(form.ClientRectangle.Contains(bounds), $"Action clipped: {button.Text}, {bounds}.");
+            Assert.True(form.Region.IsVisible(bounds.Left + bounds.Width / 2, bounds.Top + bounds.Height / 2));
+            Assert.NotNull(button.Region);
+            Assert.False(button.Region.IsVisible(0, 0));
+        }
+        var toggle = controls.OfType<CheckBox>().Single(c => c.Name == "AutoSwitchToggle");
+        Assert.True(toggle.Visible);
+        Assert.False(toggle.Checked);
+        var toggleBounds = form.RectangleToClient(toggle.RectangleToScreen(toggle.ClientRectangle));
+        Assert.True(form.ClientRectangle.Contains(toggleBounds));
+        if (profileCount > 0)
+            Assert.True(controls.OfType<NetworkButton>().Single(b => b.Assignment.Number == 1).IsActive);
+        SaveScreenshot(form, profileCount == 3 ? "notch-expanded.png" : $"notch-{profileCount}-profiles.png");
+        form.Close();
+        Assert.Empty(fake.Requests);
+    });
+
     [Theory]
     [InlineData(false)]
     [InlineData(true)]
@@ -165,17 +646,21 @@ public sealed class WindowsUiTests
         {
             try
             {
+                ExpandNotch(form);
                 clock.Advance(1500);
                 await WaitUntilAsync(() => fake.Requests.Count == 1);
                 var controls = Descendants(form).ToList();
+                Assert.Contains("Menghubungkan", controls.OfType<ConnectionIndicator>().Single().Text);
+                SaveScreenshot(form, "notch-connecting.png");
                 var manual = controls.OfType<NetworkButton>().Single(b => b.Assignment.Number == 1);
                 Assert.True(manual.Enabled);
                 manual.PerformClick();
-                Assert.Contains("Paused", controls.OfType<Label>().Single(l => l.Name == "AutoSwitchStatus").Text);
+                controls.OfType<Button>().Single(b => b.Name == "SwitchNetworkButton").PerformClick();
+                Assert.Contains("Dijeda", controls.OfType<Label>().Single(l => l.Name == "AutoSwitchStatus").Text);
                 Assert.Single(fake.Requests);
                 fake.RequestGate.SetResult();
                 await WaitUntilAsync(() => fake.Requests.Count == 2 && fake.Status.ActiveProfileName == "Profile-A" && manual.Enabled);
-                Assert.Contains(controls.OfType<Button>(), b => b.Text == "Resume");
+                Assert.Contains(controls.OfType<Button>(), b => b.Text == "Lanjut");
                 SaveScreenshot(form, "widget-auto-paused.png");
             }
             catch (Exception ex) { failure = ex; }
@@ -220,14 +705,15 @@ public sealed class WindowsUiTests
         using var hotkeys = new HotkeyService();
         using var form = new FloatingWidgetForm(wifi, configuration, new(wifi), hotkeys, new(), new(settings));
         form.Show();
+        ExpandNotch(form);
         Application.DoEvents();
         var controls = Descendants(form).ToList();
         var buttons = controls.OfType<NetworkButton>().ToList();
         Assert.Equal(13, buttons.Count);
-        Assert.Equal(2, buttons.Single(b => b.FlatAppearance.BorderSize == 2).Assignment.Number);
+        Assert.Equal(2, buttons.Single(b => b.IsActive).Assignment.Number);
         Assert.Contains("Verified SSID", Assert.Single(controls.OfType<ConnectionIndicator>()).Text);
         Assert.True(buttons[0].Parent is FlowLayoutPanel { AutoScroll: true, WrapContents: true });
-        var cycle = controls.OfType<Button>().Single(b => b.Text == "Switch →");
+        var cycle = controls.OfType<Button>().Single(b => b.Name == "SwitchNetworkButton");
         var bounds = form.RectangleToClient(cycle.RectangleToScreen(cycle.ClientRectangle));
         Assert.True(form.ClientRectangle.Contains(bounds), $"Switch clipped: {bounds}; client: {form.ClientRectangle}");
         SaveScreenshot(form, "widget-many-profiles.png");
@@ -239,7 +725,7 @@ public sealed class WindowsUiTests
     });
 
     [Fact]
-    public void EmptyWidgetDisablesSwitching() => OnSta(() =>
+    public void EmptyWidgetOffersProfileSetup() => OnSta(() =>
     {
         var fake = new FakeWiFiAdapter();
         var settings = fake.Settings();
@@ -248,10 +734,25 @@ public sealed class WindowsUiTests
         using var hotkeys = new HotkeyService();
         using var form = new FloatingWidgetForm(wifi, new MemoryConfiguration(settings), new(wifi), hotkeys, new(), new(settings));
         form.Show();
+        ExpandNotch(form);
         Application.DoEvents();
-        Assert.False(Descendants(form).OfType<Button>().Single(b => b.Text == "Switch →").Enabled);
+        var primary = Descendants(form).OfType<Button>().Single(b => b.Name == "SwitchNetworkButton");
+        Assert.True(primary.Enabled);
+        Assert.Equal("Tambah profil", primary.Text);
         Assert.Empty(Descendants(form).OfType<NetworkButton>());
-        SaveScreenshot(form, "widget-empty.png");
+        var refresh = Descendants(form).OfType<Button>().Single(b => b.Text == "Perbarui");
+        Assert.True(refresh.Visible);
+        Assert.True(refresh.Width > 50 * form.DeviceDpi / 96f);
+        SaveScreenshot(form, "figma-no-profiles.png");
+        var openedSettings = false;
+        form.BeginInvoke(() =>
+        {
+            var dialog = Application.OpenForms.OfType<SettingsForm>().Single();
+            openedSettings = true;
+            dialog.Close();
+        });
+        primary.PerformClick();
+        Assert.True(openedSettings);
         form.Close();
     });
 
@@ -295,6 +796,18 @@ public sealed class WindowsUiTests
         Assert.Contains(Screen.AllScreens, screen => screen.WorkingArea.Contains(bounds));
     });
 
+    private static void ExpandNotch(Form form)
+    {
+        form.Activate();
+        Descendants(form).OfType<Button>().Single(b => b.Name == "NotchToggle").PerformClick();
+    }
+
+    private static void CollapseNotch(Form form)
+    {
+        var escape = Message.Create(form.Handle, 0x0100, (IntPtr)Keys.Escape, IntPtr.Zero);
+        Assert.True(form.PreProcessMessage(ref escape));
+    }
+
     private static IEnumerable<Control> Descendants(Control parent)
     {
         foreach (Control child in parent.Controls)
@@ -313,7 +826,14 @@ public sealed class WindowsUiTests
         Directory.CreateDirectory(directory);
         using var bitmap = new Bitmap(form.Width, form.Height);
         form.DrawToBitmap(bitmap, new Rectangle(Point.Empty, form.Size));
-        bitmap.Save(Path.Combine(directory, name));
+        using var exported = new Bitmap(form.Width, form.Height);
+        using (var graphics = Graphics.FromImage(exported))
+        {
+            graphics.Clear(Color.Transparent);
+            if (form.Region is not null) graphics.SetClip(form.Region, System.Drawing.Drawing2D.CombineMode.Replace);
+            graphics.DrawImageUnscaled(bitmap, Point.Empty);
+        }
+        exported.Save(Path.Combine(directory, name));
     }
 
     private static void OnSta(Action action)

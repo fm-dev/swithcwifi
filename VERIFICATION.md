@@ -1,4 +1,19 @@
-# Hasil verifikasi — 29 Desember 2026
+# Hasil verifikasi — 30 Desember 2026
+
+## Release 1.1.0
+
+Widget terbaru menggunakan panel sesuai referensi desain, kartu dengan konfirmasi manual, kapsul ringkas tanpa area panel tambahan, drag bebas, posisi cepat kiri-tengah/tengah-atas/kanan-tengah, serta posisi tersimpan. Panel hanya dibuka lewat panah dan diringkas saat berpindah aplikasi. Widget tidak mengambil fokus saat tampil dan tidak masuk Alt+Tab.
+
+- Pipeline `packaging/build-release.cmd`: restore, build Release dengan `-warnaserror`, tes, publish mandiri, NSIS, ZIP portable dan verifikasi ulang isi ZIP.
+- Build: **0 warning, 0 error**. Tes: **104 lulus, 2 Native WLAN opt-in dilewati**. Hasil mesin: `artifacts/test-results/release-unit-ui.trx`.
+- Tes UI memakai mode DPI yang sama dengan aplikasi dan memeriksa skala layar 150%, label tombol, tiga kartu sejajar, state Dipilih/Terhubung, kegagalan koneksi, toggle fokus ON/OFF, keadaan tanpa profil dan dialog Pengaturan.
+- Posisi cepat, penyimpanan/pemulihan koordinat, batas layar dengan origin negatif, posisi saat panel diperluas, kursor yang lewat dan perpindahan aplikasi diperiksa. Ukuran HWND/client setelah kapsul diringkas dibandingkan dengan tinggi header untuk memastikan tidak ada area jendela tambahan di bawahnya.
+- Installer dan ZIP portable: `artifacts/releases/1.1.0/`. Executable rilis: `artifacts/release-publish/1.1.0/WiFiSwitcher.exe`. Runtime .NET 8.0.34 disertakan.
+- Paket ZIP diekstrak ulang dan executable dibandingkan byte per byte dengan hasil publish. SHA-256 tersedia bersama paket.
+
+Tidak ada pengujian yang mengganti WiFi nyata. Drag lintas monitor fisik dan instalasi/uninstall pada perangkat lain belum diuji untuk versi ini. Script installer tidak berubah dari v1.0.0; hasil smoke test terdahulu tetap dicatat di bawah. Paket belum ditandatangani digital.
+
+## Arsip verifikasi — 29 Desember 2026
 
 Implementasi mencakup MVP, tray, hotkey opsional, startup per pengguna, satu instance, opacity, logo, dan Auto Switch berdasarkan aplikasi aktif (Phase 2B). Source tersedia di `WiFiSwitcher.sln`. Paket Release 1.0.0 ada di `artifacts/releases/1.0.0/`; executable rilis mandiri ada di `artifacts/release-publish/1.0.0/WiFiSwitcher.exe`. Output pengembangan sebelumnya tetap tersedia di `artifacts/win-x64/`.
 

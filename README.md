@@ -2,15 +2,27 @@
 
 Aplikasi desktop Windows ringan untuk berpindah antara profil WiFi yang **sudah tersimpan di Windows**. Dibangun dengan C# / WinForms / .NET 8 dan Native WLAN API, tanpa backend, database, telemetry, atau penyimpanan password.
 
-Logo sinyal WiFi dengan panah perpindahan berwarna mint dipakai pada header widget, Pengaturan, taskbar, system tray, dan ikon executable. Aset asli serta ikon Windows berbagai ukuran tersedia di `src/WiFiSwitcher/Assets/`; semuanya sudah ditanam dalam aplikasi hasil publish.
+Ikon sinyal WiFi mint tampil pada widget. Logo aplikasi dipakai pada Pengaturan, system tray dan ikon executable. Aset asli serta ikon Windows berbagai ukuran tersedia di `src/WiFiSwitcher/Assets/`; semuanya sudah ditanam dalam aplikasi hasil publish.
 
-## Release 1.0.0
+## Tampilan notch v1.1.0
 
-- [Installer Windows x64](https://github.com/fm-dev/swithcwifi/releases/download/v1.0.0/WiFiSwitcher-1.0.0-Setup-x64.exe) (sekitar 45 MiB).
-- [ZIP portable](https://github.com/fm-dev/swithcwifi/releases/download/v1.0.0/WiFiSwitcher-1.0.0-win-x64-portable.zip) (sekitar 63 MiB).
-- [Catatan rilis](https://github.com/fm-dev/swithcwifi/releases/tag/v1.0.0) dan [SHA-256](https://github.com/fm-dev/swithcwifi/releases/download/v1.0.0/SHA256SUMS.txt).
+Widget mengikuti referensi desain desktop: panel gelap dengan sudut membulat, kartu profil bernomor, tombol mint dan baris Auto Switch. Geser bagian nama WiFi pada kapsul, atau judul/ikon pada panel, untuk memindahkan widget bebas di layar. Klik kanan → **Posisi widget** menyediakan **Kiri tengah**, **Tengah atas**, dan **Kanan tengah**. Posisi disimpan dan dipulihkan saat aplikasi dibuka kembali.
 
-Hasil build lokal berada di `artifacts/releases/1.0.0/`.
+Saat ringkas, hanya kapsul berisi ikon WiFi, SSID dan status koneksi yang tampil; tidak ada area panel di bawahnya. Klik **panah** untuk membuka panel. Kursor yang sekadar lewat tidak membuka panel. Tekan **Escape**, klik aplikasi lain, atau berpindah aplikasi untuk meringkas. Widget tidak mengambil fokus saat mulai tampil dan tidak masuk daftar Alt+Tab. Ikon system tray tetap tersedia.
+
+Kartu **Terhubung** memiliki titik mint setelah dikonfirmasi Windows. Kartu **Dipilih** memiliki centang dan menunggu konfirmasi melalui tombol **Alihkan ke …**; memilih kartu belum mengganti jaringan. Maksimal tiga baris kartu ditampilkan, lalu daftar bisa digulir. Garis tepi berdenyut selama koneksi berlangsung bila efek UI Windows aktif. Panel tetap berada dalam area layar dan kembali ke posisi kapsul semula saat diringkas.
+
+Panel terbuka memisahkan profil jaringan, tiga tombol tindakan, serta Auto Switch ke baris masing-masing. Tombol, margin dan header mengikuti skala DPI Windows, termasuk 150%, supaya teks tidak terpotong.
+
+Build UI terbaru tersedia di `artifacts/movable-widget/WiFiSwitcher.exe` setelah publish, termasuk posisi yang dapat digeser, panel yang dibuka melalui panah, serta perbaikan gambar ulang toggle. Tutup instance lama melalui tray → **Keluar**, lalu jalankan executable tersebut. Contoh tampilan ada di `artifacts/screenshots/movable-capsule.png`, `figma-expanded-manual.png`, `figma-expanded-auto.png` dan `figma-no-profiles.png`.
+
+## Release 1.1.0
+
+- [Installer Windows x64](https://github.com/fm-dev/swithcwifi/releases/download/v1.1.0/WiFiSwitcher-1.1.0-Setup-x64.exe) (sekitar 45 MiB).
+- [ZIP portable](https://github.com/fm-dev/swithcwifi/releases/download/v1.1.0/WiFiSwitcher-1.1.0-win-x64-portable.zip) (sekitar 63 MiB).
+- [Catatan rilis](https://github.com/fm-dev/swithcwifi/releases/tag/v1.1.0) dan [SHA-256](https://github.com/fm-dev/swithcwifi/releases/download/v1.1.0/SHA256SUMS.txt).
+
+Hasil build lokal berada di `artifacts/releases/1.1.0/`.
 
 Tutup versi lama melalui **tray → Keluar**, lalu jalankan installer. Instalasi default di `%LocalAppData%\Programs\WiFiSwitcher`, untuk pengguna saat ini tanpa permintaan hak administrator. Installer membuat shortcut Start Menu, menyediakan shortcut desktop opsional, dan mendaftarkan uninstaller pada Windows Settings → Apps. Pengaturan tetap tersimpan saat uninstall. Installer tidak mengaktifkan startup atau Auto Switch, dan aplikasi hanya dijalankan pada akhir setup jika pengguna memilihnya.
 
@@ -24,14 +36,14 @@ Executable mandiri tersedia setelah publish di `artifacts/win-x64/WiFiSwitcher.e
 
 1. Buka **Pengaturan** dan pilih adapter WiFi.
 2. Centang profil yang ingin digunakan, isi nomor unik positif dan nama tampilannya, lalu **Simpan**.
-3. Klik tombol bernomor untuk menghubungkan profil tersebut. **Switch** memilih profil aktif berikutnya berdasarkan urutan nomor, lalu kembali ke awal.
-4. Geser widget melalui judulnya. **Pin** mengatur Selalu di atas. **−** menyembunyikan ke tray, dan **×** menutup aplikasi.
+3. Pilih kartu profil lalu klik **Alihkan ke …** untuk menghubungkannya. Saat belum ada profil aktif, tombol **Tambah profil** membuka Pengaturan. Pintasan global jaringan tetap langsung menghubungkan profil; **Ctrl + Alt + W** memilih profil berikutnya berdasarkan urutan nomor.
+4. Geser nama WiFi/judul untuk memindahkan widget, atau klik kanan → **Posisi widget** untuk memilih posisi cepat. Klik panah untuk membuka dan tekan **Escape** untuk meringkas. **Pin** mengatur Selalu di atas. **−** menyembunyikan ke tray, dan **×** menutup aplikasi.
 
 Pengaturan dan pemilih aplikasi mengikuti status Selalu di atas. Saat dialog masih terbuka, membuka aplikasi melalui tray atau pintasan tampil/sembunyi mengembalikan dialog yang sedang menunggu pilihan.
 
 Profil yang dihapus dari Windows tetap terlihat sebagai **Tidak tersedia** di Pengaturan, tetapi tidak muncul pada widget. **Muat ulang profil** mempertahankan nomor, label, dan pilihan sebelumnya. Nomor profil nonaktif tetap disimpan; ketika diaktifkan kembali, nomor yang bentrok otomatis diganti dengan nomor kosong pertama. Nomor berlaku unik di seluruh profil aktif pada semua adapter, sedangkan widget hanya menggunakan adapter terpilih.
 
-Status hijau dan sorotan tombol hanya diberikan setelah Windows mengonfirmasi **adapter dan nama profil yang benar**. SSID aktual ditampilkan terpisah dari nama profil dan label. Permintaan koneksi yang diterima Windows belum dianggap berhasil. Waktu verifikasi maksimal 20 detik; kegagalan menampilkan kondisi aktual, tanpa otomatis mencoba profil lain. Pesan panjang dapat dibaca melalui tooltip. Klik **Perbarui** untuk menghapus pesan kegagalan dan membaca kondisi terbaru.
+Label **Terhubung** dan titik koneksi hanya diberikan setelah Windows mengonfirmasi **adapter dan nama profil yang benar**. Centang **Dipilih** menunjukkan pilihan pengguna, bukan koneksi yang sudah berhasil. SSID aktual ditampilkan terpisah dari nama profil dan label. Permintaan koneksi yang diterima Windows belum dianggap berhasil. Waktu verifikasi maksimal 20 detik; kegagalan menampilkan kondisi aktual, tanpa otomatis mencoba profil lain. Pesan panjang dapat dibaca melalui tooltip. Klik **Perbarui** untuk menghapus pesan kegagalan dan membaca kondisi terbaru.
 
 Jika beberapa adapter tersedia, pilih satu secara eksplisit. Identitas adapter kosong dari konfigurasi lama hanya diselesaikan otomatis jika tepat satu adapter tersedia. Profil pada adapter berbeda tetap memiliki identitas terpisah walaupun namanya sama.
 
@@ -43,7 +55,7 @@ Fitur ini **OFF secara default**, tanpa aturan bawaan. Untuk menggunakannya:
 2. Buka **Pengaturan → Aturan aplikasi → Aplikasi berjalan…**. Pilih aplikasi dari jendela yang terlihat; tombol **Refresh aplikasi** memuat ulang daftar. Gunakan **Browse .exe…** untuk aplikasi yang belum berjalan.
 3. Pilih **Target WiFi**, edit nama tampilan bila perlu, lalu centang **Aktif** pada aturan tersebut. Aturan baru belum aktif sampai dicentang. Gunakan **Hapus aturan** untuk menghapus atau mengganti executable.
 4. Centang **Aktifkan Auto Switch**, simpan, lalu baca konfirmasi awal. Toggle pada widget juga bisa mengaktifkan/menonaktifkan fitur setelah aturan disimpan.
-5. Gunakan **Pause/Resume** pada widget. Klik nomor WiFi, tombol **Switch**, atau pintasan jaringan menjeda otomatisasi sampai Resume. Jeda ini berlaku selama sesi aplikasi; memulai ulang aplikasi memakai preferensi ON/OFF yang disimpan.
+5. Gunakan **Jeda/Lanjut** pada widget. Mengonfirmasi **Alihkan ke …** atau memakai pintasan jaringan menjeda otomatisasi sampai **Lanjut**. Memilih kartu saja belum menjeda otomatisasi atau mengganti WiFi. Jeda berlaku selama sesi aplikasi; memulai ulang aplikasi memakai preferensi ON/OFF yang disimpan.
 
 Misalnya, buat sendiri aturan executable SSMS menuju profil Development dan Edge menuju profil Internet. Mapping menyimpan identitas adapter/profil, sehingga mengganti nomor atau label WiFi tidak mengubah target aturan. Profil yang dihapus atau dinonaktifkan ditandai tidak tersedia dan tidak dijalankan; aturan tidak otomatis diarahkan ke WiFi lain.
 

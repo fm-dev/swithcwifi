@@ -1,4 +1,5 @@
 using Microsoft.Win32;
+using System.Drawing.Drawing2D;
 using WiFiSwitcher.Controls;
 using WiFiSwitcher.Helpers;
 using WiFiSwitcher.Infrastructure.Windows;
@@ -19,17 +20,25 @@ public sealed class FloatingWidgetForm : Form
     private readonly System.Windows.Forms.Timer timer = new();
     private readonly System.Windows.Forms.Timer autoTimer = new() { Interval = 250 };
     private readonly AutoSwitchCoordinator automation;
-    private readonly CheckBox autoSwitch = new() { Text = "Auto Switch", AutoSize = true, Name = "AutoSwitchToggle", Margin = new Padding(0, 7, 12, 0) };
-    private readonly Button pauseAuto = Theme.Button("Pause", 100);
+    private readonly CheckBox autoSwitch = new CapsuleToggle { Name = "AutoSwitchToggle" };
+    private readonly Button pauseAuto = IslandButton("Jeda", 56);
+    private readonly System.Windows.Forms.Timer pulseTimer = new() { Interval = 50 };
+    private readonly System.Windows.Forms.Timer notchTimer = new() { Interval = 100 };
+    private readonly NotchHeader notchHeader = new();
+    private readonly TableLayoutPanel islandLayout = new();
+    private readonly TableLayoutPanel actions = new();
     private readonly Label autoStatus = new() { Dock = DockStyle.Fill, AutoEllipsis = true, Name = "AutoSwitchStatus", ForeColor = Theme.Muted, Margin = Padding.Empty };
     private readonly ToolTip tooltips = new() { AutoPopDelay = 15000 };
     private readonly NotifyIcon tray = new();
     private readonly FlowLayoutPanel networks = new();
+    private readonly EmptyNetworkPanel emptyNetworks = new();
+    private readonly WiFiSymbol signalIcon = new();
+    private readonly TableLayoutPanel profileCaption = new();
     private readonly ConnectionIndicator indicator = new();
     private readonly Label detail = new();
-    private readonly Button cycle = Theme.Button("Switch →", 112);
-    private readonly Button settingsButton = Theme.Button("Pengaturan", 100);
-    private readonly Button pinButton = Theme.Button("Pin", 62);
+    private readonly Button cycle = IslandButton("Alihkan", 200);
+    private readonly Button settingsButton = IslandButton("⚙  Pengaturan", 104);
+    private readonly Button pinButton = IslandButton("Pin", 54);
     private readonly string? loadWarning;
     private readonly SemaphoreSlim pollingGate = new(1, 1);
     private AppSettings settings;
@@ -43,6 +52,14 @@ public sealed class FloatingWidgetForm : Form
     private bool renderingAutoState;
     private bool failureVisible;
     private string buttonSignature = "";
+    private bool expanded;
+    private bool pointerWasInside;
+    private long pointerLeftAt;
+    private Screen dockScreen;
+    private NetworkAssignment? selectedNetwork;
+    private bool showDetail;
+    private WidgetPosition? preferredPosition;
+    private bool dragging;
 
     public FloatingWidgetForm(IWiFiService wifi, IConfigurationService configuration,
         SwitchingCoordinator switching, IHotkeyService hotkeys, StartupService startup,
@@ -54,20 +71,32 @@ public sealed class FloatingWidgetForm : Form
         this.hotkeys = hotkeys;
         this.startup = startup;
         settings = loaded.Settings;
+        preferredPosition = settings.WidgetPosition;
+        dockScreen = settings.WidgetPosition is { } saved
+            ? Screen.FromPoint(new Point(saved.X, saved.Y)) : Screen.PrimaryScreen!;
         automation = new(foregroundMonitor ?? new ForegroundWindowMonitor(), wifi, switching, clock);
         loadWarning = loaded.Warning;
+        SuspendLayout();
         Text = "WiFi Switcher";
         Icon = AppBranding.Icon;
         FormBorderStyle = FormBorderStyle.None;
-        Font = new Font("Segoe UI", 9.5f);
-        BackColor = Theme.Background;
+        MaximizeBox = false;
+        MinimizeBox = false;
+        Font = new Font("Segoe UI", 9f);
+        BackColor = CapsuleDrawing.Background;
         ForeColor = Theme.Text;
         AutoScaleMode = AutoScaleMode.Dpi;
         StartPosition = FormStartPosition.Manual;
-        ClientSize = new Size(460, 326);
-        Padding = new Padding(16);
+        DoubleBuffered = true;
+        ShowInTaskbar = false;
+        ClientSize = new Size(300, 36);
+        Padding = new Padding(16, 12, 16, 12);
         BuildLayout();
         BuildTray();
+        notchTimer.Tick += (_, _) => UpdateNotchInteraction();
+        VisibleChanged += (_, _) => notchTimer.Enabled = Visible && !closing;
+        pulseTimer.Tick += (_, _) => Invalidate();
+        VisibleChanged += (_, _) => UpdatePulse();
         switching.StatusChanged += OnSwitchStatus;
         automation.Changed += (_, _) => { if (!closing) { RenderAutoState(); UpdateEnabled(); } };
         autoTimer.Tick += async (_, _) =>
@@ -77,12 +106,14 @@ public sealed class FloatingWidgetForm : Form
         };
         timer.Tick += async (_, _) => await RefreshAsync();
         Shown += async (_, _) => await InitializeAsync();
-        ResizeEnd += (_, _) => SavePosition();
+        ResizeEnd += (_, _) => { if (!dragging) CaptureMovedPosition(); };
         FormClosing += (_, _) =>
         {
             closing = true;
             timer.Stop();
             autoTimer.Stop();
+            pulseTimer.Stop();
+            notchTimer.Stop();
             automation.Dispose();
             lifetime.Cancel();
             SavePosition();
@@ -94,46 +125,55 @@ public sealed class FloatingWidgetForm : Form
             hotkeys.Dispose();
             timer.Dispose();
             autoTimer.Dispose();
+            pulseTimer.Dispose();
+            notchTimer.Dispose();
             tooltips.Dispose();
             tray.Visible = false;
             tray.ContextMenuStrip?.Dispose();
             tray.Dispose();
         };
         SystemEvents.DisplaySettingsChanged += OnDisplayChanged;
-        Disposed += (_, _) => { automation.Dispose(); autoTimer.Dispose(); };
+        Disposed += (_, _) => { automation.Dispose(); autoTimer.Dispose(); pulseTimer.Dispose(); notchTimer.Dispose(); };
+        AutoScaleDimensions = new SizeF(96, 96);
+        ResumeLayout(false);
     }
 
     private void BuildLayout()
     {
-        var root = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 7 };
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 42));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 32));
+        var root = islandLayout;
+        root.Dock = DockStyle.Fill;
+        root.ColumnCount = 1;
+        root.RowCount = 6;
+        root.Margin = Padding.Empty;
+        root.BackColor = Color.Transparent;
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 48));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 28));
         root.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 36));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
-        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 40));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 44));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 58));
+        root.RowStyles.Add(new RowStyle(SizeType.Absolute, 0));
         var header = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 5, RowCount = 1, Margin = Padding.Empty };
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 42));
+        header.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 44));
         header.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 70));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 42));
-        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 42));
-        var logo = new PictureBox
-        {
-            Name = "ApplicationLogo", Image = AppBranding.Logo, SizeMode = PictureBoxSizeMode.Zoom,
-            Dock = DockStyle.Fill, Margin = new Padding(0, 3, 8, 7), Cursor = Cursors.SizeAll,
-            AccessibleName = "Logo WiFi Switcher", TabStop = false
-        };
-        logo.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) WindowHelper.Drag(this); };
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 60));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 30));
+        header.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 30));
+        signalIcon.Name = "ApplicationLogo";
+        signalIcon.Dock = DockStyle.Fill;
+        signalIcon.Margin = new Padding(0, 4, 8, 8);
+        signalIcon.AccessibleName = "Status sinyal WiFi";
+        signalIcon.Cursor = Cursors.SizeAll;
+        signalIcon.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) DragWidget(); };
         var title = Theme.Label("WiFi Switcher");
-        title.Font = new Font(Font.FontFamily, 12, FontStyle.Bold);
-        title.Cursor = Cursors.SizeAll;
+        title.Font = new Font(Font.FontFamily, 10f, FontStyle.Bold);
         title.Dock = DockStyle.Fill;
         title.TextAlign = ContentAlignment.MiddleLeft;
         title.Margin = Padding.Empty;
-        title.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) WindowHelper.Drag(this); };
-        header.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) WindowHelper.Drag(this); };
+        title.Cursor = Cursors.SizeAll;
+        title.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) DragWidget(); };
+        tooltips.SetToolTip(title, "Geser untuk memindahkan widget · Escape untuk meringkas");
+        header.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) DragWidget(); };
         pinButton.AccessibleName = "Ubah Selalu di atas";
         pinButton.Click += (_, _) =>
         {
@@ -142,42 +182,100 @@ public sealed class FloatingWidgetForm : Form
             try { configuration.Save(settings); ApplyAppearance(); }
             catch (Exception ex) { settings.AlwaysOnTop = previous; ShowError(ex.Message); }
         };
-        var hide = Theme.Button("−", 34);
+        pinButton.Font = new Font(Font.FontFamily, 7.5f);
+        pinButton.Margin = new Padding(0, 10, 6, 14);
+        var hide = IslandButton("−", 24);
         hide.AccessibleName = "Sembunyikan ke system tray";
         hide.Click += (_, _) => Hide();
-        var exit = Theme.Button("×", 34);
+        var exit = IslandButton("×", 24);
         exit.AccessibleName = "Keluar dari WiFi Switcher";
         exit.Click += (_, _) => Close();
         tooltips.SetToolTip(hide, "Sembunyikan; buka kembali melalui system tray");
         tooltips.SetToolTip(exit, "Keluar");
-        header.Controls.Add(logo, 0, 0);
-        header.Controls.Add(title, 1, 0);
+        foreach (var button in new[] { pinButton, hide, exit })
+        {
+            button.Dock = DockStyle.Fill;
+            button.Margin = new Padding(0, 10, 6, 14);
+            ((CapsuleButton)button).CornerRadius = 100;
+        }
+        var identity = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
+        identity.RowStyles.Add(new RowStyle(SizeType.Absolute, 20));
+        identity.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        identity.Controls.Add(title, 0, 0);
+        indicator.Dock = DockStyle.Fill;
+        indicator.Margin = Padding.Empty;
+        indicator.Font = new Font(Font.FontFamily, 7.5f);
+        indicator.Cursor = Cursors.SizeAll;
+        indicator.MouseDown += (_, e) => { if (e.Button == MouseButtons.Left) DragWidget(); };
+        identity.Controls.Add(indicator, 0, 1);
+        header.Controls.Add(signalIcon, 0, 0);
+        header.Controls.Add(identity, 1, 0);
         header.Controls.Add(pinButton, 2, 0);
         header.Controls.Add(hide, 3, 0);
         header.Controls.Add(exit, 4, 0);
         root.Controls.Add(header, 0, 0);
-        indicator.Dock = DockStyle.Fill;
-        indicator.Margin = Padding.Empty;
-        root.Controls.Add(indicator, 0, 1);
+        header.Paint += (_, e) => PaintSeparator(header, e);
+        profileCaption.Dock = DockStyle.Fill;
+        profileCaption.ColumnCount = 2;
+        profileCaption.RowCount = 1;
+        profileCaption.Margin = Padding.Empty;
+        profileCaption.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        profileCaption.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        profileCaption.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        var profilesTitle = Theme.Label("Profil WiFi", true);
+        var profilesHint = Theme.Label("Pilih jaringan", true);
+        foreach (var label in new[] { profilesTitle, profilesHint })
+        {
+            label.Font = new Font(Font.FontFamily, 7.5f);
+            label.Dock = DockStyle.Fill;
+            label.Margin = Padding.Empty;
+            label.TextAlign = ContentAlignment.MiddleLeft;
+        }
+        profilesHint.TextAlign = ContentAlignment.MiddleRight;
+        profileCaption.Controls.Add(profilesTitle, 0, 0);
+        profileCaption.Controls.Add(profilesHint, 1, 0);
+        root.Controls.Add(profileCaption, 0, 1);
         networks.Dock = DockStyle.Fill;
         networks.AutoScroll = true;
         networks.WrapContents = true;
-        networks.Margin = new Padding(0, 4, 0, 0);
-        root.Controls.Add(networks, 0, 2);
+        networks.Margin = Padding.Empty;
+        var networkArea = new Panel { Dock = DockStyle.Fill, Margin = new Padding(0, 4, 0, 4) };
+        networkArea.Controls.Add(networks);
+        networkArea.Controls.Add(emptyNetworks);
+        root.Controls.Add(networkArea, 0, 2);
         detail.Dock = DockStyle.Fill;
         detail.ForeColor = Theme.Muted;
         detail.AutoEllipsis = true;
-        detail.TextAlign = ContentAlignment.MiddleLeft;
         detail.Margin = Padding.Empty;
-        root.Controls.Add(detail, 0, 3);
-        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
-        cycle.Click += async (_, _) => await SwitchAsync(null);
+        detail.Font = new Font(Font.FontFamily, 7.5f);
+        detail.TextAlign = ContentAlignment.MiddleLeft;
+        actions.Dock = DockStyle.Fill;
+        actions.Name = "WidgetActions";
+        actions.ColumnCount = 3;
+        actions.RowCount = 1;
+        actions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 50));
+        actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 26));
+        actions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 24));
+        actions.Margin = Padding.Empty;
+        cycle.Name = "SwitchNetworkButton";
+        cycle.Click += async (_, _) =>
+        {
+            if (networks.Controls.Count == 0) OpenSettings();
+            else if (selectedNetwork is not null) await SwitchAsync(selectedNetwork.Number);
+        };
         settingsButton.Click += (_, _) => OpenSettings();
-        var refresh = Theme.Button("Perbarui", 96);
+        var refresh = IslandButton("Perbarui", 88);
         refresh.Click += async (_, _) => { failureVisible = false; await RefreshAsync(); };
-        actions.Controls.AddRange([cycle, settingsButton, refresh]);
-        root.Controls.Add(actions, 0, 4);
-        var autoActions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Margin = Padding.Empty };
+        foreach (var button in new[] { cycle, settingsButton, refresh })
+        {
+            button.Font = new Font(Font.FontFamily, 8f);
+            button.Dock = DockStyle.Fill;
+            button.Margin = new Padding(button == cycle ? 0 : 4, 4, button == refresh ? 0 : 4, 6);
+            actions.Controls.Add(button, button == cycle ? 0 : button == settingsButton ? 1 : 2, 0);
+        }
+        root.Controls.Add(actions, 0, 3);
+        AcceptButton = cycle;
         autoSwitch.CheckedChanged += (_, _) =>
         {
             if (renderingAutoState || closing) return;
@@ -188,12 +286,58 @@ public sealed class FloatingWidgetForm : Form
             catch (Exception ex) { ShowError(ex.Message); RenderAutoState(); }
         };
         pauseAuto.Click += (_, _) => { if (automation.IsPaused) automation.Resume(); else automation.Pause(); };
-        autoActions.Controls.AddRange([autoSwitch, pauseAuto]);
-        root.Controls.Add(autoActions, 0, 5);
-        root.Controls.Add(autoStatus, 0, 6);
+        var autoActions = new TableLayoutPanel
+        {
+            Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty,
+            Padding = new Padding(0, 8, 0, 0), Name = "WidgetAutomation"
+        };
+        autoActions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
+        autoActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
+        autoActions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 50));
+        autoActions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 56));
+        autoSwitch.Dock = DockStyle.Fill;
+        autoSwitch.Margin = new Padding(0, 14, 8, 14);
+        pauseAuto.Dock = DockStyle.Fill;
+        pauseAuto.Font = new Font(Font.FontFamily, 7.5f);
+        pauseAuto.Margin = new Padding(4, 14, 0, 14);
+        ((CapsuleButton)pauseAuto).CornerRadius = 100;
+        var autoIdentity = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
+        autoIdentity.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        autoIdentity.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        var autoTitle = Theme.Label("Auto Switch");
+        autoTitle.Font = new Font(Font.FontFamily, 8.5f, FontStyle.Bold);
+        autoTitle.Dock = DockStyle.Fill;
+        autoTitle.TextAlign = ContentAlignment.BottomLeft;
+        autoTitle.Margin = Padding.Empty;
+        autoStatus.Font = new Font(Font.FontFamily, 7.5f);
+        autoStatus.TextAlign = ContentAlignment.MiddleLeft;
+        autoIdentity.Controls.Add(autoTitle, 0, 0);
+        autoIdentity.Controls.Add(autoStatus, 0, 1);
+        autoActions.Controls.Add(autoIdentity, 0, 0);
+        autoActions.Controls.Add(autoSwitch, 1, 0);
+        autoActions.Controls.Add(pauseAuto, 2, 0);
+        autoActions.Paint += (_, e) => PaintSeparator(autoActions, e, true);
+        root.Controls.Add(autoActions, 0, 4);
+        detail.Visible = false;
+        root.Controls.Add(detail, 0, 5);
         RenderAutoState();
         Controls.Add(root);
-        Paint += (_, e) => ControlPaint.DrawBorder(e.Graphics, ClientRectangle, Theme.Border, ButtonBorderStyle.Solid);
+        root.Visible = false;
+        notchHeader.Click += (_, _) => SetExpanded(!expanded);
+        notchHeader.MouseDown += (_, e) =>
+        {
+            if (e.Button == MouseButtons.Left && e.X < notchHeader.Width - Dpi(28)) DragWidget();
+        };
+        notchHeader.MouseMove += (_, e) => notchHeader.Cursor = e.X < notchHeader.Width - Dpi(28) ? Cursors.SizeAll : Cursors.Hand;
+        Controls.Add(notchHeader);
+        tooltips.SetToolTip(notchHeader, "Geser untuk memindahkan · Klik panah untuk membuka · Klik kanan untuk posisi");
+    }
+
+    private static void PaintSeparator(Control control, PaintEventArgs e, bool top = false)
+    {
+        using var pen = new Pen(CapsuleDrawing.Border);
+        var y = top ? 0 : control.Height - 1;
+        e.Graphics.DrawLine(pen, 0, y, control.Width, y);
     }
 
     private void BuildTray()
@@ -201,11 +345,18 @@ public sealed class FloatingWidgetForm : Form
         var menu = new ContextMenuStrip();
         menu.Items.Add("Tampilkan / sembunyikan", null, (_, _) => ToggleVisibility());
         menu.Items.Add("Pengaturan", null, (_, _) => OpenSettings());
+        var positionMenu = new ToolStripMenuItem("Posisi widget");
+        positionMenu.DropDownItems.Add("Kiri tengah", null, (_, _) => DockWidget(HorizontalAlignment.Left));
+        positionMenu.DropDownItems.Add("Tengah atas", null, (_, _) => DockWidget(HorizontalAlignment.Center));
+        positionMenu.DropDownItems.Add("Kanan tengah", null, (_, _) => DockWidget(HorizontalAlignment.Right));
+        menu.Items.Add(positionMenu);
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Keluar", null, (_, _) => Close());
         tray.Icon = Icon;
         tray.Text = "WiFi Switcher";
         tray.ContextMenuStrip = menu;
+        ContextMenuStrip = menu;
+        notchHeader.ContextMenuStrip = menu;
         tray.DoubleClick += (_, _) => ToggleVisibility();
     }
 
@@ -214,12 +365,13 @@ public sealed class FloatingWidgetForm : Form
         initialized = true;
         tray.Visible = true;
         ApplyAppearance();
-        Location = WindowHelper.VisiblePosition(settings.WidgetPosition, Size);
+        UpdateIslandLayout();
         ConfigureHotkeys();
         if (loadWarning is not null)
             MessageBox.Show(this, loadWarning, "Pemulihan pengaturan", MessageBoxButtons.OK, MessageBoxIcon.Warning);
         await RefreshAsync();
         if (closing) return;
+        UpdateIslandLayout();
         // Settings imported without UI consent must not silently opt the user in.
         if (settings.AutoSwitch.Enabled && !settings.AutoSwitch.ConnectionImpactAcknowledged)
             settings.AutoSwitch.Enabled = false;
@@ -233,7 +385,9 @@ public sealed class FloatingWidgetForm : Form
         TopMost = settings.AlwaysOnTop;
         Opacity = settings.WidgetOpacity;
         pinButton.Text = settings.AlwaysOnTop ? "Pin ✓" : "Pin";
-        pinButton.ForeColor = settings.AlwaysOnTop ? Theme.Accent : Theme.Muted;
+        pinButton.ForeColor = settings.AlwaysOnTop ? CapsuleDrawing.Accent : Theme.Muted;
+        pinButton.BackColor = settings.AlwaysOnTop ? Color.FromArgb(21, 57, 46) : CapsuleDrawing.Surface;
+        pinButton.FlatAppearance.BorderSize = 0;
     }
 
     private void ConfigureHotkeys()
@@ -289,6 +443,11 @@ public sealed class FloatingWidgetForm : Form
     private void RenderButtons(Guid? id)
     {
         var eligible = id is { } value ? ProfileAssignments.Eligible(settings, profiles, value) : [];
+        emptyNetworks.Visible = eligible.Count == 0;
+        networks.Visible = eligible.Count > 0;
+        profileCaption.Visible = eligible.Count > 0;
+        selectedNetwork = selectedNetwork is null ? null : eligible.FirstOrDefault(n =>
+            n.InterfaceId == selectedNetwork.InterfaceId && n.ProfileName == selectedNetwork.ProfileName);
         var signature = string.Join("\n", eligible.Select(n => $"{n.InterfaceId}\0{n.ProfileName}\0{n.Number}\0{n.DisplayName}"));
         if (signature == buttonSignature && networks.Controls.Count == eligible.Count) return;
         buttonSignature = signature;
@@ -301,31 +460,72 @@ public sealed class FloatingWidgetForm : Form
         foreach (var assignment in eligible)
         {
             var button = new NetworkButton(assignment);
-            button.Click += async (_, _) => await SwitchAsync(assignment.Number);
+            button.Click += (_, _) =>
+            {
+                selectedNetwork = assignment;
+                RenderStatus();
+                UpdateEnabled();
+            };
             tooltips.SetToolTip(button, $"{assignment.Number}: {assignment.DisplayName}\nProfil Windows: {assignment.ProfileName}");
             networks.Controls.Add(button);
         }
-        // shortcut: cap the visible area at four rows; additional profiles use scrolling.
-        var rows = Math.Clamp((eligible.Count + 1) / 2, 1, 4);
-        ClientSize = new Size(ClientSize.Width, (int)Math.Round((326 + (rows - 1) * 50) * DeviceDpi / 96.0));
-        networks.ResumeLayout();
-        Location = WindowHelper.VisiblePosition(new(Location.X, Location.Y), Size);
+        networks.ResumeLayout(false);
+        UpdateIslandLayout();
     }
 
     private void RenderStatus()
     {
         indicator.SetStatus(current);
+        notchHeader.Text = current.State switch
+        {
+            ConnectionState.Connected => current.ActiveSsid ?? current.ActiveProfileName ?? "Terhubung",
+            ConnectionState.Connecting => "Menghubungkan…",
+            ConnectionState.Failed => "Koneksi gagal",
+            ConnectionState.Disconnected => "WiFi terputus",
+            _ => "WiFi Switcher"
+        };
+        notchHeader.StatusColor = indicator.ForeColor;
+        notchHeader.Connected = current.State == ConnectionState.Connected;
+        notchHeader.ConnectionLabel = current.State switch
+        {
+            ConnectionState.Connected => "Terhubung",
+            ConnectionState.Connecting => "Menghubungkan",
+            ConnectionState.Failed => "Gagal",
+            _ => "Terputus"
+        };
+        signalIcon.Connected = notchHeader.Connected;
+        signalIcon.Invalidate();
+        notchHeader.AccessibleDescription = indicator.AccessibleName;
+        tooltips.SetToolTip(notchHeader, indicator.Text + "\nGeser untuk memindahkan · Klik panah untuk membuka · Klik kanan untuk posisi");
+        notchHeader.Invalidate();
+        UpdatePulse();
+        Invalidate();
         tooltips.SetToolTip(indicator, indicator.Text + (current.ErrorMessage is null ? "" : "\n" + current.ErrorMessage));
         foreach (var button in networks.Controls.OfType<NetworkButton>())
-            button.SetActive(current.State == ConnectionState.Connected &&
-                current.InterfaceId == button.Assignment.InterfaceId && current.ActiveProfileName == button.Assignment.ProfileName);
+            button.SetState(IsConnected(button.Assignment), selectedNetwork is { } selected &&
+                selected.InterfaceId == button.Assignment.InterfaceId && selected.ProfileName == button.Assignment.ProfileName);
     }
+
+    private bool IsConnected(NetworkAssignment assignment) => current.State == ConnectionState.Connected &&
+        current.InterfaceId == assignment.InterfaceId && current.ActiveProfileName == assignment.ProfileName;
 
     private void UpdateEnabled()
     {
         var enabled = !switching.IsSwitching && !closing;
         var manualEnabled = !closing && (enabled || automation.IsAutomaticSwitchInProgress);
-        cycle.Enabled = manualEnabled && networks.Controls.Count > 0;
+        var hasProfiles = networks.Controls.Count > 0;
+        cycle.Enabled = hasProfiles ? manualEnabled && selectedNetwork is not null && !IsConnected(selectedNetwork) : enabled;
+        var selectedLabel = string.IsNullOrWhiteSpace(selectedNetwork?.DisplayName) ? selectedNetwork?.ProfileName : selectedNetwork.DisplayName;
+        cycle.Text = !hasProfiles ? "Tambah profil" : selectedNetwork is null ? "Alihkan" :
+            IsConnected(selectedNetwork) ? "Terhubung" : $"Alihkan ke {selectedLabel}";
+        cycle.AccessibleName = cycle.Text;
+        tooltips.SetToolTip(cycle, cycle.Text);
+        cycle.BackColor = CapsuleDrawing.Accent;
+        cycle.ForeColor = CapsuleDrawing.Background;
+        cycle.FlatAppearance.BorderColor = CapsuleDrawing.Accent;
+        settingsButton.Visible = hasProfiles;
+        actions.ColumnStyles[0].Width = hasProfiles ? 50 : 76;
+        actions.ColumnStyles[1].Width = hasProfiles ? 26 : 0;
         networks.Enabled = manualEnabled;
         settingsButton.Enabled = enabled;
         pinButton.Enabled = enabled;
@@ -378,6 +578,12 @@ public sealed class FloatingWidgetForm : Form
         detail.Text = text;
         detail.ForeColor = error ? Theme.Red : Theme.Muted;
         tooltips.SetToolTip(detail, text);
+        detail.Visible = error;
+        if (showDetail != error)
+        {
+            showDetail = error;
+            UpdateIslandLayout();
+        }
     }
 
     private void OpenSettings()
@@ -401,7 +607,7 @@ public sealed class FloatingWidgetForm : Form
                 throw new OperationCanceledException("Auto Switch belum diaktifkan.");
             updated.AutoSwitch.ConnectionImpactAcknowledged = true;
         }
-        updated.WidgetPosition = new(Location.X, Location.Y);
+        updated.WidgetPosition = preferredPosition ?? CompactPosition();
         // Registry failure must not silently claim the startup option was saved.
         var startupChanged = updated.RunOnStartup != settings.RunOnStartup;
         if (startupChanged) startup.SetEnabled(updated.RunOnStartup);
@@ -438,17 +644,27 @@ public sealed class FloatingWidgetForm : Form
         autoSwitch.Checked = settings.AutoSwitch.Enabled;
         renderingAutoState = false;
         pauseAuto.Enabled = settings.AutoSwitch.Enabled && !closing;
-        pauseAuto.Text = automation.IsPaused ? "Resume" : "Pause";
-        autoStatus.Text = $"Auto: {automation.State} · Aplikasi: {automation.ActiveApplication?.DisplayName ?? "—"}" +
-            (automation.Error is null ? "" : $"\n{automation.Error}");
-        autoStatus.ForeColor = automation.State == AutoSwitchState.Error ? Theme.Red : Theme.Muted;
+        pauseAuto.Text = automation.IsPaused ? "Lanjut" : "Jeda";
+        var rule = ApplicationRuleService.Match(settings.AutoSwitch, automation.ActiveApplication);
+        var target = rule is null ? null : settings.Networks.FirstOrDefault(n => n.Enabled && n.ProfileName == rule.TargetProfileName &&
+            (rule.TargetInterfaceId is null || n.InterfaceId == rule.TargetInterfaceId));
+        autoStatus.Text = !settings.AutoSwitch.Enabled ? "Manual mode • Off" : automation.IsPaused ? "Dijeda • Pilihan manual" :
+            automation.Error is not null ? "Error • " + automation.Error : automation.ActiveApplication is null ? "Auto mode • Menunggu aplikasi" :
+            $"{rule?.DisplayName ?? automation.ActiveApplication.DisplayName} → {target?.DisplayName ?? "Tanpa aturan"}";
+        autoStatus.ForeColor = automation.State switch
+        {
+            AutoSwitchState.Error => Theme.Red,
+            AutoSwitchState.Paused or AutoSwitchState.Connecting => Theme.Amber,
+            AutoSwitchState.Monitoring => CapsuleDrawing.Accent,
+            _ => Theme.Muted
+        };
         tooltips.SetToolTip(autoStatus, autoStatus.Text);
     }
 
     private void SavePosition()
     {
         if (!initialized) return;
-        settings.WidgetPosition = new(Location.X, Location.Y);
+        settings.WidgetPosition = preferredPosition ?? CompactPosition();
         try { configuration.Save(settings); }
         catch (Exception ex)
         {
@@ -463,7 +679,7 @@ public sealed class FloatingWidgetForm : Form
         if (Visible) Hide();
         else
         {
-            Location = WindowHelper.VisiblePosition(new(Location.X, Location.Y), Size);
+            UpdateIslandLayout();
             Show();
             Activate();
         }
@@ -472,7 +688,197 @@ public sealed class FloatingWidgetForm : Form
     private void OnDisplayChanged(object? sender, EventArgs e)
     {
         if (!closing && IsHandleCreated)
-            BeginInvoke((Action)(() => { if (!closing) Location = WindowHelper.VisiblePosition(new(Location.X, Location.Y), Size); }));
+            BeginInvoke((Action)(() =>
+            {
+                if (closing) return;
+                dockScreen = Screen.FromPoint(Location);
+                UpdateIslandLayout();
+            }));
+    }
+
+    private static Button IslandButton(string text, int width) => new CapsuleButton { Text = text, Width = width };
+
+    private int Dpi(float value) => (int)Math.Round(value * DeviceDpi / 96f);
+
+    protected override bool ShowWithoutActivation => true;
+
+    protected override CreateParams CreateParams
+    {
+        get
+        {
+            var parameters = base.CreateParams;
+            parameters.ExStyle |= 0x80; // Floating tool windows stay out of Alt+Tab.
+            return parameters;
+        }
+    }
+
+    private WidgetPosition CompactPosition() => new(Location.X + (Width - Dpi(300)) / 2, Location.Y);
+
+    private void CaptureMovedPosition()
+    {
+        dockScreen = Screen.FromControl(this);
+        Location = WindowHelper.ClampPosition(dockScreen.WorkingArea, Size, Location);
+        preferredPosition = CompactPosition();
+        SavePosition();
+    }
+
+    private void DragWidget()
+    {
+        var origin = Location;
+        dragging = true;
+        try { WindowHelper.Drag(this); }
+        finally
+        {
+            dragging = false;
+            if (Location != origin) CaptureMovedPosition();
+        }
+    }
+
+    private void DockWidget(HorizontalAlignment alignment)
+    {
+        preferredPosition = WindowHelper.DockPosition(dockScreen.WorkingArea, new Size(Dpi(300), Dpi(36)), alignment, Dpi(12));
+        SetExpanded(false);
+        UpdateIslandLayout();
+        SavePosition();
+    }
+
+    protected override void OnLoad(EventArgs e)
+    {
+        base.OnLoad(e);
+        UpdateIslandLayout();
+    }
+
+    private void SetExpanded(bool value)
+    {
+        expanded = value;
+        pointerWasInside = PointerInsideNotch();
+        islandLayout.Visible = value;
+        notchHeader.Visible = !value;
+        UpdateIslandLayout();
+        ApplyWindowRegion();
+        Invalidate(true);
+        notchHeader.Invalidate();
+    }
+
+    private bool PointerInsideNotch()
+    {
+        var point = PointToClient(Cursor.Position);
+        return ClientRectangle.Contains(point) && (Region?.IsVisible(point) ?? true);
+    }
+
+    private void UpdateNotchInteraction()
+    {
+        if (closing || dragging || settingsForm is not null || !Enabled) return;
+        var inside = PointerInsideNotch();
+        if (!inside && pointerWasInside) pointerLeftAt = Environment.TickCount64;
+        if (!inside && expanded && !ContainsFocus && Environment.TickCount64 - pointerLeftAt >= 650)
+            SetExpanded(false);
+        pointerWasInside = inside;
+    }
+
+    protected override void OnDeactivate(EventArgs e)
+    {
+        base.OnDeactivate(e);
+        if (!closing && !dragging && settingsForm is null && expanded) SetExpanded(false);
+    }
+
+    protected override bool ProcessCmdKey(ref Message message, Keys keyData)
+    {
+        if (keyData == Keys.Escape && expanded)
+        {
+            SetExpanded(false);
+            notchHeader.Focus();
+            return true;
+        }
+        return base.ProcessCmdKey(ref message, keyData);
+    }
+
+    protected override void OnDpiChanged(DpiChangedEventArgs e)
+    {
+        base.OnDpiChanged(e);
+        UpdateIslandLayout();
+    }
+
+    private void UpdateIslandLayout()
+    {
+        var screen = dockScreen.WorkingArea;
+        var width = Math.Min(Dpi(expanded ? 440 : 300), screen.Width);
+        Padding = expanded ? new Padding(Dpi(16), Dpi(12), Dpi(16), Dpi(12)) : Padding.Empty;
+        notchHeader.Bounds = new Rectangle(Dpi(6), 0, Math.Max(1, width - Dpi(12)), Dpi(36));
+        if (!expanded)
+        {
+            ClientSize = new Size(width, Dpi(36));
+            if (!dragging) Location = WindowHelper.FloatingPosition(screen, Size, Dpi(300), preferredPosition);
+            return;
+        }
+        networks.SuspendLayout();
+        // Settle the card rows before scrollbars can shrink the available width.
+        networks.AutoScroll = false;
+        var available = Math.Max(1, width - Padding.Horizontal);
+        var columns = Math.Clamp(available / Math.Max(1, Dpi(120)), 1, 3);
+        var maxRows = Math.Clamp((screen.Height - Dpi(230)) / Math.Max(1, Dpi(88)), 1, 3);
+        var needsScroll = networks.Controls.Count > columns * maxRows;
+        var networkSpace = Math.Max(1, available - (needsScroll ? SystemInformation.VerticalScrollBarWidth : 0));
+        var index = 0;
+        foreach (var button in networks.Controls.OfType<NetworkButton>())
+        {
+            button.Size = new Size(Math.Max(Dpi(64), (networkSpace - (columns - 1) * Dpi(8)) / columns), Dpi(80));
+            button.Margin = new Padding(0, 0, ++index % columns == 0 ? 0 : Dpi(8), Dpi(8));
+        }
+        var hasProfiles = networks.Controls.Count > 0;
+        islandLayout.RowStyles[0].Height = Dpi(48);
+        islandLayout.RowStyles[1].Height = Dpi(hasProfiles ? 28 : 8);
+        islandLayout.RowStyles[3].Height = Dpi(44);
+        islandLayout.RowStyles[4].Height = Dpi(58);
+        islandLayout.RowStyles[5].Height = Dpi(showDetail ? 32 : 0);
+        var fixedHeight = Padding.Vertical + Dpi(48 + (hasProfiles ? 28 : 8) + 44 + 58 + 8 + (showDetail ? 32 : 0));
+        var rows = Math.Clamp((networks.Controls.Count + columns - 1) / columns, 1, maxRows);
+        ClientSize = new Size(width, fixedHeight + (hasProfiles ? rows * Dpi(88) : Dpi(98)));
+        islandLayout.PerformLayout();
+        networks.ResumeLayout(true);
+        networks.AutoScroll = true;
+        networks.PerformLayout();
+        if (!dragging) Location = WindowHelper.FloatingPosition(screen, Size, Dpi(300), preferredPosition);
+    }
+
+    private void UpdatePulse()
+    {
+        if (closing || IsDisposed) return;
+        pulseTimer.Enabled = Visible && current.State == ConnectionState.Connecting && SystemInformation.UIEffectsEnabled;
+    }
+
+    protected override void OnResize(EventArgs e)
+    {
+        base.OnResize(e);
+        ApplyWindowRegion();
+    }
+
+    private void ApplyWindowRegion()
+    {
+        if (ClientSize.Width < 2 || ClientSize.Height < 2) return;
+        using var path = CapsuleDrawing.Round(ClientRectangle, Dpi(expanded ? 20 : 18));
+        var old = Region;
+        Region = new Region(path);
+        old?.Dispose();
+        Invalidate();
+    }
+
+    protected override void OnPaintBackground(PaintEventArgs e)
+    {
+        if (ClientSize.Width < 1 || ClientSize.Height < 1) return;
+        e.Graphics.Clear(CapsuleDrawing.Background);
+    }
+
+    protected override void OnPaint(PaintEventArgs e)
+    {
+        base.OnPaint(e);
+        e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        var tint = current.State == ConnectionState.Failed ? Theme.Red : current.State == ConnectionState.Connecting ? Theme.Amber : Theme.Accent;
+        var amount = pulseTimer.Enabled ? 0.35 + 0.25 * (Math.Sin(Environment.TickCount64 / 240d) + 1) / 2 : 0;
+        using var path = CapsuleDrawing.Round(new RectangleF(0.75f, 0.75f, ClientSize.Width - 1.5f, ClientSize.Height - 1.5f),
+            Dpi(expanded ? 20 : 18));
+        using var border = new Pen(CapsuleDrawing.Blend(CapsuleDrawing.Border, tint, amount), Math.Max(1, DeviceDpi / 96f));
+        e.Graphics.DrawPath(border, path);
     }
 
     protected override void WndProc(ref Message message)
