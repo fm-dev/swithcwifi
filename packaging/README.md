@@ -20,10 +20,10 @@ Dari root repository:
 
 Script menjalankan restore, build dengan warning sebagai error, tes tanpa switching nyata, publish, pembuatan installer, dan ZIP portable. Runtime lokal `artifacts/runtime` digunakan bila tersedia bersama `artifacts/test.runsettings` yang sesuai workspace. ZIP diekstrak kembali ke folder verifikasi dan executable dibandingkan byte per byte dengan hasil publish. Pipeline memakai batch Windows; tidak menjalankan file PowerShell, mengubah execution policy, atau memasang compiler secara global.
 
-Hasil publish dibuat di `artifacts/release-publish/1.1.0`, terpisah dari executable pengembangan yang mungkin sedang digunakan. Output distribusi di `artifacts/releases/1.1.0/`:
+Hasil publish dibuat di `artifacts/release-publish/1.2.0`, terpisah dari executable pengembangan yang mungkin sedang digunakan. Output distribusi di `artifacts/releases/1.2.0/`:
 
-- `WiFiSwitcher-1.1.0-Setup-x64.exe`: installer per pengguna, tanpa elevasi administrator, dengan shortcut Start Menu, shortcut desktop opsional, dan uninstaller di Windows Settings → Apps.
-- `WiFiSwitcher-1.1.0-win-x64-portable.zip`: executable mandiri, panduan dan pemberitahuan lisensi runtime.
+- `WiFiSwitcher-1.2.0-Setup-x64.exe`: installer per pengguna, tanpa elevasi administrator, dengan shortcut Start Menu, shortcut desktop opsional, dan uninstaller di Windows Settings → Apps.
+- `WiFiSwitcher-1.2.0-win-x64-portable.zip`: executable mandiri, panduan dan pemberitahuan lisensi runtime.
 - `SHA256SUMS.txt` dan `RELEASE-NOTES.md`.
 
 Installer dan uninstaller meminta aplikasi ditutup bila executable pada lokasi instalasi sedang digunakan. Uninstaller menghapus hanya file milik aplikasi, shortcut, entri uninstall, serta entri startup yang menunjuk executable instalasi tersebut. `%LocalAppData%\WiFiSwitcher\settings.json` dan file pengguna lain tetap disimpan.

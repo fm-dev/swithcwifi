@@ -17,6 +17,142 @@ public sealed class WindowsUiTests
     static WindowsUiTests() => Application.SetHighDpiMode(HighDpiMode.PerMonitorV2);
 
     [Theory]
+    [InlineData("Tengah atas", 0.95)]
+    [InlineData("Kiri tengah", 1.0)]
+    [InlineData("Kanan tengah", 0.65)]
+    public void PinnedWidgetRecoversItsNativeTopLayerWithoutTakingFocus(string menuText, double opacity) => OnSta(() =>
+    {
+        var fake = new FakeWiFiAdapter();
+        var settings = fake.Settings();
+        settings.WidgetOpacity = opacity;
+        var wifi = new WiFiService(fake);
+        using var hotkeys = new HotkeyService();
+        using var form = new FloatingWidgetForm(wifi, new MemoryConfiguration(settings), new(wifi), hotkeys, new(), new(settings), new FakeForegroundMonitor());
+        Exception? failure = null;
+        form.Shown += (_, _) => form.BeginInvoke(async () =>
+        {
+            using var other = new Form { Text = "Normal application window" };
+            try
+            {
+                var positions = form.ContextMenuStrip!.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Posisi widget");
+                positions.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == menuText).PerformClick();
+                other.Show();
+                other.Activate();
+                await WaitUntilAsync(() => other.ContainsFocus);
+                Assert.True((GetWindowLong(form.Handle, -20) & 0x8) != 0);
+                Assert.Equal(0, GetWindowLong(other.Handle, -20) & 0x8);
+                Assert.True(IsAbove(form.Handle, other.Handle));
+                Assert.True(SetWindowPos(form.Handle, new IntPtr(-2), 0, 0, 0, 0, 0x0213));
+                Assert.Equal(0, GetWindowLong(form.Handle, -20) & 0x8);
+                var foreground = GetForegroundWindow();
+                await WaitUntilAsync(() => (GetWindowLong(form.Handle, -20) & 0x8) != 0);
+                Assert.True(IsAbove(form.Handle, other.Handle));
+                Assert.Equal(foreground, GetForegroundWindow());
+                Assert.True(other.ContainsFocus);
+                Assert.True(form.Visible);
+                Assert.Equal(FormWindowState.Normal, form.WindowState);
+                Assert.Empty(fake.Requests);
+            }
+            catch (Exception ex) { failure = ex; }
+            finally { form.Close(); }
+        });
+        Application.Run(form);
+        if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
+    });
+
+    [Fact]
+    public void TrayRestoresAMinimizedWidgetInsteadOfHidingIt() => OnSta(() =>
+    {
+        var fake = new FakeWiFiAdapter();
+        var settings = fake.Settings();
+        var wifi = new WiFiService(fake);
+        using var hotkeys = new HotkeyService();
+        using var form = new FloatingWidgetForm(wifi, new MemoryConfiguration(settings), new(wifi), hotkeys, new(), new(settings), new FakeForegroundMonitor());
+        form.Show();
+        Application.DoEvents();
+        form.WindowState = FormWindowState.Minimized;
+        var toggle = (ToolStripMenuItem)form.ContextMenuStrip!.Items[0];
+        toggle.PerformClick();
+        Assert.Equal(FormWindowState.Normal, form.WindowState);
+        Assert.True(form.Visible);
+        Assert.True((GetWindowLong(form.Handle, -20) & 0x8) != 0);
+        toggle.PerformClick();
+        Assert.False(form.Visible);
+        toggle.PerformClick();
+        Assert.True(form.Visible);
+        Assert.Equal(FormWindowState.Normal, form.WindowState);
+        form.Close();
+        Assert.Empty(fake.Requests);
+    });
+
+    [Fact]
+    public void ExplicitlyHiddenWidgetStaysHiddenWhilePinIsEnabled() => OnSta(() =>
+    {
+        var fake = new FakeWiFiAdapter();
+        var settings = fake.Settings();
+        var wifi = new WiFiService(fake);
+        using var hotkeys = new HotkeyService();
+        using var form = new FloatingWidgetForm(wifi, new MemoryConfiguration(settings), new(wifi), hotkeys, new(), new(settings), new FakeForegroundMonitor());
+        Exception? failure = null;
+        form.Shown += (_, _) => form.BeginInvoke(async () =>
+        {
+            try
+            {
+                ((ToolStripMenuItem)form.ContextMenuStrip!.Items[0]).PerformClick();
+                await Task.Delay(300);
+                Assert.False(form.Visible);
+                Assert.False(WindowHelper.TryRestoreTopMost(form));
+                Assert.False(form.Visible);
+            }
+            catch (Exception ex) { failure = ex; }
+            finally { form.Close(); }
+        });
+        Application.Run(form);
+        if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
+    });
+
+    [Fact]
+    public void TopLayerRecoveryRespectsPinOff() => OnSta(() =>
+    {
+        var fake = new FakeWiFiAdapter();
+        var settings = fake.Settings();
+        var configuration = new MemoryConfiguration(settings);
+        var wifi = new WiFiService(fake);
+        using var hotkeys = new HotkeyService();
+        using var form = new FloatingWidgetForm(wifi, configuration, new(wifi), hotkeys, new(), new(settings), new FakeForegroundMonitor());
+        Exception? failure = null;
+        form.Shown += (_, _) => form.BeginInvoke(async () =>
+        {
+            using var other = new Form { Text = "Normal application window" };
+            try
+            {
+                ExpandNotch(form);
+                Descendants(form).OfType<Button>().Single(b => b.AccessibleName == "Ubah Selalu di atas").PerformClick();
+                other.Show();
+                other.Activate();
+                await Task.Delay(300);
+                Assert.False(form.TopMost);
+                Assert.False(configuration.Settings.AlwaysOnTop);
+                Assert.Equal(0, GetWindowLong(form.Handle, -20) & 0x8);
+                Assert.True(form.Visible);
+            }
+            catch (Exception ex) { failure = ex; }
+            finally { form.Close(); }
+        });
+        Application.Run(form);
+        if (failure is not null) ExceptionDispatchInfo.Capture(failure).Throw();
+    });
+
+    [DllImport("user32.dll")]
+    private static extern int GetWindowLong(IntPtr window, int index);
+
+    [DllImport("user32.dll")]
+    private static extern bool SetWindowPos(IntPtr window, IntPtr insertAfter, int x, int y, int width, int height, uint flags);
+
+    [DllImport("user32.dll")]
+    private static extern IntPtr GetForegroundWindow();
+
+    [Theory]
     [InlineData(false)]
     [InlineData(true)]
     public void CompactToggleKeepsFocusDrawingInsideTheSwitch(bool isChecked) => OnSta(() =>
@@ -350,19 +486,23 @@ public sealed class WindowsUiTests
         positions.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == menuText).PerformClick();
         var area = Screen.FromControl(form).WorkingArea;
         var compactSize = form.Size;
-        var target = WindowHelper.DockPosition(area, compactSize, alignment, (int)Math.Round(12 * form.DeviceDpi / 96f));
+        var horizontal = new Size((int)Math.Round(300 * form.DeviceDpi / 96f), (int)Math.Round(36 * form.DeviceDpi / 96f));
+        var target = WindowHelper.DockPosition(area, horizontal, alignment, (int)Math.Round(12 * form.DeviceDpi / 96f));
+        var compactLocation = WindowHelper.DockedPosition(area, compactSize, horizontal, alignment, target);
         Assert.Equal(target, configuration.Settings.WidgetPosition);
-        Assert.Equal(new Point(target.X, target.Y), form.Location);
+        Assert.Equal(compactLocation, form.Location);
+        Assert.Equal(alignment != HorizontalAlignment.Center, form.Height > form.Width);
         ExpandNotch(form);
-        Assert.Equal(WindowHelper.FloatingPosition(area, form.Size, compactSize.Width, target), form.Location);
+        Assert.Equal(WindowHelper.DockedPosition(area, form.Size, horizontal, alignment, target), form.Location);
         CollapseNotch(form);
-        Assert.Equal(new Point(target.X, target.Y), form.Location);
+        Assert.Equal(compactLocation, form.Location);
         form.Close();
         using var restoredHotkeys = new HotkeyService();
         using var restored = new FloatingWidgetForm(wifi, configuration, new(wifi), restoredHotkeys, new(), configuration.Load(), new FakeForegroundMonitor());
         restored.Show();
         Application.DoEvents();
-        Assert.Equal(new Point(target.X, target.Y), restored.Location);
+        Assert.Equal(compactLocation, restored.Location);
+        Assert.Equal(compactSize, restored.Size);
         restored.Close();
         Assert.Empty(fake.Requests);
     });
@@ -380,22 +520,128 @@ public sealed class WindowsUiTests
         Application.DoEvents();
         var area = Screen.FromControl(form).WorkingArea;
         var target = new Point(area.Left + 24, area.Top + (area.Height - form.Height) / 2);
-        var compactSize = form.Size;
+        var horizontal = form.Size;
         form.Location = target;
         SendMessage(form.Handle, 0x0232, IntPtr.Zero, IntPtr.Zero);
         Assert.Equal(new WidgetPosition(target.X, target.Y), configuration.Settings.WidgetPosition);
+        Assert.True(form.Height > form.Width);
+        var compactSize = form.Size;
         ExpandNotch(form);
         SendMessage(form.Handle, 0x0232, IntPtr.Zero, IntPtr.Zero);
         var saved = configuration.Settings.WidgetPosition!;
-        var expected = WindowHelper.FloatingPosition(area, compactSize, compactSize.Width, saved);
+        var expected = WindowHelper.DockedPosition(area, compactSize, horizontal, HorizontalAlignment.Left, saved);
         CollapseNotch(form);
         Assert.Equal(expected, form.Location);
         ExpandNotch(form);
         CollapseNotch(form);
         Assert.Equal(expected, form.Location);
+        form.Location = new Point(area.Left + (area.Width - form.Width) / 2, area.Top + (area.Height - form.Height) / 2);
+        SendMessage(form.Handle, 0x0232, IntPtr.Zero, IntPtr.Zero);
+        Assert.True(form.Width > form.Height);
+        Assert.Equal(horizontal, form.Size);
         form.Close();
         Assert.Empty(fake.Requests);
     });
+
+    [Theory]
+    [InlineData(HorizontalAlignment.Left, "Kiri tengah", 0)]
+    [InlineData(HorizontalAlignment.Left, "Kiri tengah", 3)]
+    [InlineData(HorizontalAlignment.Left, "Kiri tengah", 13)]
+    [InlineData(HorizontalAlignment.Right, "Kanan tengah", 0)]
+    [InlineData(HorizontalAlignment.Right, "Kanan tengah", 3)]
+    [InlineData(HorizontalAlignment.Right, "Kanan tengah", 13)]
+    public void SideDockingUsesAVerticalCapsuleAndASingleColumnPanel(HorizontalAlignment alignment, string menuText, int profileCount) => OnSta(() =>
+    {
+        var fake = new FakeWiFiAdapter
+        {
+            Status = new(FakeWiFiAdapter.AdapterId, ConnectionState.Connected, "Profile-A", "BRI-Digital")
+        };
+        for (var i = 4; i <= profileCount; i++) fake.Profiles.Add(new(FakeWiFiAdapter.AdapterId, $"Profile-{i}"));
+        var settings = fake.Settings();
+        settings.Networks[0].DisplayName = "Internet";
+        settings.Networks[1].DisplayName = "Development";
+        settings.Networks[2].DisplayName = "Hotspot";
+        if (profileCount == 0) settings.Networks.ForEach(n => n.Enabled = false);
+        var wifi = new WiFiService(fake);
+        using var hotkeys = new HotkeyService();
+        using var form = new FloatingWidgetForm(wifi, new MemoryConfiguration(settings), new(wifi), hotkeys, new(), new(settings), new FakeForegroundMonitor());
+        form.Show();
+        Application.DoEvents();
+        var positions = form.ContextMenuStrip!.Items.OfType<ToolStripMenuItem>().Single(i => i.Text == "Posisi widget");
+        positions.DropDownItems.OfType<ToolStripMenuItem>().Single(i => i.Text == menuText).PerformClick();
+        var compactBounds = form.Bounds;
+        var header = (NotchHeader)Descendants(form).OfType<Button>().Single(b => b.Name == "NotchToggle");
+        Assert.True(header.Vertical);
+        Assert.True(form.Height > form.Width);
+        Assert.Equal(form.ClientRectangle, header.Bounds);
+        Assert.Equal(alignment, header.Alignment);
+        Assert.True(header.IsTogglePoint(new Point(header.Width / 2, header.Height - 8)));
+        Assert.False(header.IsTogglePoint(new Point(header.Width / 2, 20)));
+        var area = Screen.FromControl(form).WorkingArea;
+        Assert.True(area.Contains(form.Bounds));
+        if (profileCount == 3) SaveScreenshot(form, $"vertical-capsule-{alignment}.png");
+        ExpandNotch(form);
+        Assert.True(form.Height > form.Width);
+        Assert.True(area.Contains(form.Bounds));
+        var cards = Descendants(form).OfType<NetworkButton>().ToList();
+        Assert.Equal(profileCount, cards.Count);
+        if (cards.Count > 0)
+        {
+            Assert.All(cards, card => Assert.Equal(cards[0].Left, card.Left));
+            Assert.True(cards[1].Top > cards[0].Top);
+            Assert.Equal(profileCount > 3, ((FlowLayoutPanel)cards[0].Parent!).VerticalScroll.Visible);
+        }
+        foreach (var button in Descendants(form).OfType<Button>().Where(b => b.Visible && b is not NetworkButton))
+        {
+            var bounds = form.RectangleToClient(button.RectangleToScreen(button.ClientRectangle));
+            Assert.True(form.ClientRectangle.Contains(bounds), $"Clipped side action: {button.Text}, {bounds}.");
+            var text = TextRenderer.MeasureText(button.Text, button.Font, Size.Empty, TextFormatFlags.NoPadding | TextFormatFlags.SingleLine);
+            Assert.True(button.Width >= text.Width + 8 * form.DeviceDpi / 96f, $"Clipped side action text: {button.Text}.");
+        }
+        if (profileCount == 3)
+        {
+            cards[1].PerformClick();
+            var confirm = Descendants(form).OfType<Button>().Single(b => b.Name == "SwitchNetworkButton");
+            Assert.True(confirm.Enabled);
+            Assert.Equal("Alihkan ke Development", confirm.Text);
+        }
+        SaveScreenshot(form, $"vertical-panel-{alignment}-{profileCount}-profiles.png");
+        if (profileCount == 3)
+        {
+            Descendants(form).OfType<Button>().Single(b => b.Name == "SwitchNetworkButton").PerformClick();
+            Application.DoEvents();
+            Assert.True(cards[1].IsActive);
+            Assert.Equal("Profile-B", Assert.Single(fake.Requests).ProfileName);
+        }
+        CollapseNotch(form);
+        Assert.Equal(compactBounds, form.Bounds);
+        form.Close();
+        Assert.Equal(profileCount == 3 ? 1 : 0, fake.Requests.Count);
+    });
+
+    [Theory]
+    [InlineData(0, 0, 1920, 1080)]
+    [InlineData(-1920, 40, 1920, 1040)]
+    [InlineData(1920, -1080, 2560, 1080)]
+    public void SideDockingPreservesItsEdgeAndAnchorAcrossOrientationChanges(int x, int y, int width, int height)
+    {
+        var area = new Rectangle(x, y, width, height);
+        var horizontal = new Size(300, 36);
+        foreach (var alignment in new[] { HorizontalAlignment.Left, HorizontalAlignment.Right })
+        {
+            var anchor = WindowHelper.DockPosition(area, horizontal, alignment, 12);
+            Assert.Equal(alignment, WindowHelper.SideAlignment(area, new Rectangle(new Point(anchor.X, anchor.Y), horizontal), 32));
+            foreach (var size in new[] { new Size(64, 196), new Size(320, 514) })
+            {
+                var point = WindowHelper.DockedPosition(area, size, horizontal, alignment, anchor);
+                var bounds = new Rectangle(point, size);
+                Assert.True(area.Contains(bounds));
+                Assert.Equal(anchor, WindowHelper.CompactAnchor(bounds, horizontal, alignment));
+                if (alignment == HorizontalAlignment.Left) Assert.Equal(area.Left + 12, bounds.Left);
+                else Assert.Equal(area.Right - 12, bounds.Right);
+            }
+        }
+    }
 
     [Fact]
     public void CollapsingLeavesOnlyTheCapsuleWindowAndNoExtraRectangleBelowIt() => OnSta(() =>

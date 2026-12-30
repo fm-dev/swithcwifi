@@ -4,25 +4,29 @@ Aplikasi desktop Windows ringan untuk berpindah antara profil WiFi yang **sudah 
 
 Ikon sinyal WiFi mint tampil pada widget. Logo aplikasi dipakai pada Pengaturan, system tray dan ikon executable. Aset asli serta ikon Windows berbagai ukuran tersedia di `src/WiFiSwitcher/Assets/`; semuanya sudah ditanam dalam aplikasi hasil publish.
 
-## Tampilan notch v1.1.0
+## Tampilan widget v1.2.0
 
 Widget mengikuti referensi desain desktop: panel gelap dengan sudut membulat, kartu profil bernomor, tombol mint dan baris Auto Switch. Geser bagian nama WiFi pada kapsul, atau judul/ikon pada panel, untuk memindahkan widget bebas di layar. Klik kanan → **Posisi widget** menyediakan **Kiri tengah**, **Tengah atas**, dan **Kanan tengah**. Posisi disimpan dan dipulihkan saat aplikasi dibuka kembali.
 
+Di sisi kiri/kanan, kapsul menjadi vertikal dan panah mengarah ke dalam layar. Panel profil tersusun satu kolom ke bawah, dengan tombol Alihkan pada baris tersendiri. Menggeser widget menjauh dari sisi layar atau memilih Tengah atas mengembalikan bentuk horizontal. Orientasi dipulihkan dari posisi tersimpan tanpa mengganti format konfigurasi.
+
 Saat ringkas, hanya kapsul berisi ikon WiFi, SSID dan status koneksi yang tampil; tidak ada area panel di bawahnya. Klik **panah** untuk membuka panel. Kursor yang sekadar lewat tidak membuka panel. Tekan **Escape**, klik aplikasi lain, atau berpindah aplikasi untuk meringkas. Widget tidak mengambil fokus saat mulai tampil dan tidak masuk daftar Alt+Tab. Ikon system tray tetap tersedia.
+
+Saat **Pin ✓** aktif, posisi layer selalu-di-atas dipulihkan jika Windows menurunkannya, tanpa mengambil fokus dari aplikasi aktif. Mematikan Pin tetap mengizinkan jendela lain menutupi widget. Jika jendela diminimalkan oleh Windows, buka melalui tray untuk memulihkannya; tindakan sembunyikan yang dipilih sendiri tetap dihormati.
 
 Kartu **Terhubung** memiliki titik mint setelah dikonfirmasi Windows. Kartu **Dipilih** memiliki centang dan menunggu konfirmasi melalui tombol **Alihkan ke …**; memilih kartu belum mengganti jaringan. Maksimal tiga baris kartu ditampilkan, lalu daftar bisa digulir. Garis tepi berdenyut selama koneksi berlangsung bila efek UI Windows aktif. Panel tetap berada dalam area layar dan kembali ke posisi kapsul semula saat diringkas.
 
 Panel terbuka memisahkan profil jaringan, tiga tombol tindakan, serta Auto Switch ke baris masing-masing. Tombol, margin dan header mengikuti skala DPI Windows, termasuk 150%, supaya teks tidak terpotong.
 
-Build UI terbaru tersedia di `artifacts/movable-widget/WiFiSwitcher.exe` setelah publish, termasuk posisi yang dapat digeser, panel yang dibuka melalui panah, serta perbaikan gambar ulang toggle. Tutup instance lama melalui tray → **Keluar**, lalu jalankan executable tersebut. Contoh tampilan ada di `artifacts/screenshots/movable-capsule.png`, `figma-expanded-manual.png`, `figma-expanded-auto.png` dan `figma-no-profiles.png`.
+Executable rilis tersedia di `artifacts/release-publish/1.2.0/WiFiSwitcher.exe` setelah pengemasan. Build pengembangan tersedia di `artifacts/vertical-widget-fixed/WiFiSwitcher.exe`. Tutup instance lama melalui tray → **Keluar**, lalu jalankan executable baru. Preview lokal ada di `artifacts/screenshots/vertical-capsule-Left.png` dan `vertical-panel-Left-3-profiles.png`.
 
-## Release 1.1.0
+## Release 1.2.0
 
-- [Installer Windows x64](https://github.com/fm-dev/swithcwifi/releases/download/v1.1.0/WiFiSwitcher-1.1.0-Setup-x64.exe) (sekitar 45 MiB).
-- [ZIP portable](https://github.com/fm-dev/swithcwifi/releases/download/v1.1.0/WiFiSwitcher-1.1.0-win-x64-portable.zip) (sekitar 63 MiB).
-- [Catatan rilis](https://github.com/fm-dev/swithcwifi/releases/tag/v1.1.0) dan [SHA-256](https://github.com/fm-dev/swithcwifi/releases/download/v1.1.0/SHA256SUMS.txt).
+- [Installer Windows x64](https://github.com/fm-dev/swithcwifi/releases/download/v1.2.0/WiFiSwitcher-1.2.0-Setup-x64.exe) (sekitar 45 MiB).
+- [ZIP portable](https://github.com/fm-dev/swithcwifi/releases/download/v1.2.0/WiFiSwitcher-1.2.0-win-x64-portable.zip) (sekitar 63 MiB).
+- [Catatan rilis](https://github.com/fm-dev/swithcwifi/releases/tag/v1.2.0) dan [SHA-256](https://github.com/fm-dev/swithcwifi/releases/download/v1.2.0/SHA256SUMS.txt).
 
-Hasil build lokal berada di `artifacts/releases/1.1.0/`.
+Hasil build lokal berada di `artifacts/releases/1.2.0/`.
 
 Tutup versi lama melalui **tray → Keluar**, lalu jalankan installer. Instalasi default di `%LocalAppData%\Programs\WiFiSwitcher`, untuk pengguna saat ini tanpa permintaan hak administrator. Installer membuat shortcut Start Menu, menyediakan shortcut desktop opsional, dan mendaftarkan uninstaller pada Windows Settings → Apps. Pengaturan tetap tersimpan saat uninstall. Installer tidak mengaktifkan startup atau Auto Switch, dan aplikasi hanya dijalankan pada akhir setup jika pengguna memilihnya.
 

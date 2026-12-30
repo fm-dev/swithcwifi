@@ -1,7 +1,7 @@
-WiFi Switcher 1.1.0 - Windows x64
+WiFi Switcher 1.2.0 - Windows x64
 
 INSTALASI
-Jalankan WiFiSwitcher-1.1.0-Setup-x64.exe untuk memasang aplikasi,
+Jalankan WiFiSwitcher-1.2.0-Setup-x64.exe untuk memasang aplikasi,
 shortcut Start Menu, serta uninstaller. Shortcut desktop bersifat opsional.
 Pemasangan hanya untuk pengguna saat ini, tanpa hak administrator.
 Lokasi default: %LocalAppData%\Programs\WiFiSwitcher.
@@ -20,8 +20,12 @@ Klik panah untuk membuka panel. Kursor yang lewat tidak membuka panel.
 4. Geser nama WiFi atau judul panel untuk memindahkan widget.
    Klik kanan > Posisi widget: Kiri tengah, Tengah atas, atau Kanan tengah.
    Posisi disimpan dan dipulihkan ketika aplikasi dibuka kembali.
+   Di kiri/kanan bentuknya vertikal dan profil disusun satu kolom ke bawah.
+   Tengah atas atau posisi menjauh dari sisi layar memakai bentuk horizontal.
 5. Escape atau berpindah aplikasi meringkas panel. Pin mengatur Selalu di atas.
    Tombol minus menyembunyikan widget ke tray. Tray > Keluar menutup aplikasi.
+Saat Pin aktif, layer selalu-di-atas dipulihkan tanpa mengambil fokus.
+Buka melalui tray untuk memulihkan widget yang diminimalkan Windows.
 Daftar profil yang panjang dapat digulir. Jika belum ada profil, klik Tambah profil.
 Pintasan global tetap langsung menghubungkan profil jika diaktifkan di Pengaturan.
 
@@ -41,4 +45,4 @@ Uninstall di Start Menu. Pengaturan pengguna tetap disimpan setelah uninstall.
 Password WiFi tetap dikelola Windows. Installer tidak mengganti koneksi WiFi,
 tidak mengaktifkan Auto Switch, dan tidak menambahkan startup otomatis.
 
-Paket ini belum ditandatangani digital.
+Paket ini belum ditandatangani digital. Mode fullscreen eksklusif belum diuji.

@@ -42,6 +42,12 @@ internal sealed class NotchHeader : Button
     internal Color StatusColor { get; set; } = Theme.Muted;
     internal string ConnectionLabel { get; set; } = "Terputus";
     internal bool Connected { get; set; }
+    internal bool Vertical { get; set; }
+    internal HorizontalAlignment Alignment { get; set; } = HorizontalAlignment.Center;
+
+    internal bool IsTogglePoint(Point point) => Vertical
+        ? point.Y >= Height - (int)Math.Round(32 * DeviceDpi / 96f)
+        : point.X >= Width - (int)Math.Round(28 * DeviceDpi / 96f);
 
     internal NotchHeader()
     {
@@ -62,6 +68,11 @@ internal sealed class NotchHeader : Button
         var scale = DeviceDpi / 96f;
         e.Graphics.Clear(BackColor);
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
+        if (Vertical)
+        {
+            PaintVertical(e.Graphics, scale);
+            return;
+        }
         var center = Height / 2f;
         CapsuleDrawing.Signal(e.Graphics, new RectangleF(10 * scale, center - 6 * scale, 17 * scale, 14 * scale), StatusColor, Connected);
         using var dot = new SolidBrush(StatusColor);
@@ -79,6 +90,33 @@ internal sealed class NotchHeader : Button
             new(arrowX, center + 1.5f * scale), new(arrowX + 3 * scale, center - 1.5f * scale) });
         if (Focused && ShowFocusCues)
             ControlPaint.DrawFocusRectangle(e.Graphics, Rectangle.Inflate(ClientRectangle, -8, -6), ForeColor, BackColor);
+    }
+
+    private void PaintVertical(Graphics graphics, float scale)
+    {
+        var center = Width / 2f;
+        CapsuleDrawing.Signal(graphics, new RectangleF(center - 10 * scale, 17 * scale, 20 * scale, 17 * scale), StatusColor, Connected);
+        TextRenderer.DrawText(graphics, Text.Replace("-", "-\n"), Font,
+            new Rectangle((int)(6 * scale), (int)(46 * scale), Width - (int)(12 * scale), Height - (int)(120 * scale)), ForeColor,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak |
+            TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        using var dot = new SolidBrush(StatusColor);
+        graphics.FillEllipse(dot, center - 2 * scale, Height - 65 * scale, 4 * scale, 4 * scale);
+        using var statusFont = new Font(Font.FontFamily, 7.5f);
+        TextRenderer.DrawText(graphics, ConnectionLabel, statusFont,
+            new Rectangle((int)(3 * scale), Height - (int)(55 * scale), Width - (int)(6 * scale), (int)(20 * scale)), StatusColor,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        var direction = Alignment == HorizontalAlignment.Left ? 1 : -1;
+        var arrowY = Height - 19 * scale;
+        using var arrow = new Pen(Theme.Muted, 1.4f * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round };
+        graphics.DrawLines(arrow, new PointF[] { new(center - direction * 2 * scale, arrowY - 4 * scale),
+            new(center + direction * 2 * scale, arrowY), new(center - direction * 2 * scale, arrowY + 4 * scale) });
+        if (Focused && ShowFocusCues)
+        {
+            using var focus = CapsuleDrawing.Round(Rectangle.Inflate(ClientRectangle, -4, -4), 28 * scale);
+            using var outline = new Pen(Theme.Muted, scale);
+            graphics.DrawPath(outline, focus);
+        }
     }
 }
 

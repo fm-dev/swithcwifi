@@ -38,6 +38,7 @@ public sealed class FloatingWidgetForm : Form
     private readonly Label detail = new();
     private readonly Button cycle = IslandButton("Alihkan", 200);
     private readonly Button settingsButton = IslandButton("⚙  Pengaturan", 104);
+    private readonly Button refreshButton = IslandButton("Perbarui", 88);
     private readonly Button pinButton = IslandButton("Pin", 54);
     private readonly string? loadWarning;
     private readonly SemaphoreSlim pollingGate = new(1, 1);
@@ -60,6 +61,10 @@ public sealed class FloatingWidgetForm : Form
     private bool showDetail;
     private WidgetPosition? preferredPosition;
     private bool dragging;
+    private bool changingLayout;
+    private HorizontalAlignment dockAlignment = HorizontalAlignment.Center;
+    private bool SideDocked => dockAlignment != HorizontalAlignment.Center;
+    private Size HorizontalCompactSize => new(Dpi(300), Dpi(36));
 
     public FloatingWidgetForm(IWiFiService wifi, IConfigurationService configuration,
         SwitchingCoordinator switching, IHotkeyService hotkeys, StartupService startup,
@@ -89,12 +94,17 @@ public sealed class FloatingWidgetForm : Form
         StartPosition = FormStartPosition.Manual;
         DoubleBuffered = true;
         ShowInTaskbar = false;
+        TopMost = settings.AlwaysOnTop;
         ClientSize = new Size(300, 36);
         Padding = new Padding(16, 12, 16, 12);
         BuildLayout();
         BuildTray();
         notchTimer.Tick += (_, _) => UpdateNotchInteraction();
-        VisibleChanged += (_, _) => notchTimer.Enabled = Visible && !closing;
+        VisibleChanged += (_, _) =>
+        {
+            notchTimer.Enabled = Visible && !closing;
+            RestoreTopLayer();
+        };
         pulseTimer.Tick += (_, _) => Invalidate();
         VisibleChanged += (_, _) => UpdatePulse();
         switching.StatusChanged += OnSwitchStatus;
@@ -265,13 +275,12 @@ public sealed class FloatingWidgetForm : Form
             else if (selectedNetwork is not null) await SwitchAsync(selectedNetwork.Number);
         };
         settingsButton.Click += (_, _) => OpenSettings();
-        var refresh = IslandButton("Perbarui", 88);
-        refresh.Click += async (_, _) => { failureVisible = false; await RefreshAsync(); };
-        foreach (var button in new[] { cycle, settingsButton, refresh })
+        refreshButton.Click += async (_, _) => { failureVisible = false; await RefreshAsync(); };
+        foreach (var button in new[] { cycle, settingsButton, refreshButton })
         {
             button.Font = new Font(Font.FontFamily, 8f);
             button.Dock = DockStyle.Fill;
-            button.Margin = new Padding(button == cycle ? 0 : 4, 4, button == refresh ? 0 : 4, 6);
+            button.Margin = new Padding(button == cycle ? 0 : 4, 4, button == refreshButton ? 0 : 4, 6);
             actions.Controls.Add(button, button == cycle ? 0 : button == settingsButton ? 1 : 2, 0);
         }
         root.Controls.Add(actions, 0, 3);
@@ -326,9 +335,9 @@ public sealed class FloatingWidgetForm : Form
         notchHeader.Click += (_, _) => SetExpanded(!expanded);
         notchHeader.MouseDown += (_, e) =>
         {
-            if (e.Button == MouseButtons.Left && e.X < notchHeader.Width - Dpi(28)) DragWidget();
+            if (e.Button == MouseButtons.Left && !notchHeader.IsTogglePoint(e.Location)) DragWidget();
         };
-        notchHeader.MouseMove += (_, e) => notchHeader.Cursor = e.X < notchHeader.Width - Dpi(28) ? Cursors.SizeAll : Cursors.Hand;
+        notchHeader.MouseMove += (_, e) => notchHeader.Cursor = notchHeader.IsTogglePoint(e.Location) ? Cursors.Hand : Cursors.SizeAll;
         Controls.Add(notchHeader);
         tooltips.SetToolTip(notchHeader, "Geser untuk memindahkan · Klik panah untuk membuka · Klik kanan untuk posisi");
     }
@@ -382,8 +391,9 @@ public sealed class FloatingWidgetForm : Form
 
     private void ApplyAppearance()
     {
-        TopMost = settings.AlwaysOnTop;
         Opacity = settings.WidgetOpacity;
+        TopMost = settings.AlwaysOnTop;
+        RestoreTopLayer();
         pinButton.Text = settings.AlwaysOnTop ? "Pin ✓" : "Pin";
         pinButton.ForeColor = settings.AlwaysOnTop ? CapsuleDrawing.Accent : Theme.Muted;
         pinButton.BackColor = settings.AlwaysOnTop ? Color.FromArgb(21, 57, 46) : CapsuleDrawing.Surface;
@@ -524,8 +534,6 @@ public sealed class FloatingWidgetForm : Form
         cycle.ForeColor = CapsuleDrawing.Background;
         cycle.FlatAppearance.BorderColor = CapsuleDrawing.Accent;
         settingsButton.Visible = hasProfiles;
-        actions.ColumnStyles[0].Width = hasProfiles ? 50 : 76;
-        actions.ColumnStyles[1].Width = hasProfiles ? 26 : 0;
         networks.Enabled = manualEnabled;
         settingsButton.Enabled = enabled;
         pinButton.Enabled = enabled;
@@ -591,10 +599,10 @@ public sealed class FloatingWidgetForm : Form
         if (closing) return;
         if (settingsForm is not null) { WindowHelper.ActivateDialog(settingsForm); return; }
         if (switching.IsSwitching) return;
-        if (!Visible) Show();
+        RestoreWidget();
         settingsForm = new SettingsForm(wifi, settings, SaveSettings) { TopMost = TopMost };
         try { settingsForm.ShowDialog(this); }
-        finally { settingsForm.Dispose(); settingsForm = null; }
+        finally { settingsForm.Dispose(); settingsForm = null; RestoreTopLayer(); }
     }
 
     private void SaveSettings(AppSettings updated)
@@ -676,13 +684,27 @@ public sealed class FloatingWidgetForm : Form
     private void ToggleVisibility()
     {
         if (settingsForm is not null) { OpenSettings(); return; }
-        if (Visible) Hide();
+        if (Visible && WindowState != FormWindowState.Minimized) Hide();
         else
         {
-            UpdateIslandLayout();
-            Show();
+            RestoreWidget();
             Activate();
         }
+    }
+
+    private void RestoreWidget()
+    {
+        if (WindowState == FormWindowState.Minimized) WindowState = FormWindowState.Normal;
+        UpdateIslandLayout();
+        if (!Visible) Show();
+        RestoreTopLayer();
+    }
+
+    private void RestoreTopLayer()
+    {
+        if (closing || dragging || changingLayout || !Enabled || settingsForm is not null || settings?.AlwaysOnTop != true) return;
+        if (!TopMost) TopMost = true;
+        WindowHelper.TryRestoreTopMost(this);
     }
 
     private void OnDisplayChanged(object? sender, EventArgs e)
@@ -702,6 +724,12 @@ public sealed class FloatingWidgetForm : Form
 
     protected override bool ShowWithoutActivation => true;
 
+    protected override void OnHandleCreated(EventArgs e)
+    {
+        base.OnHandleCreated(e);
+        RestoreTopLayer();
+    }
+
     protected override CreateParams CreateParams
     {
         get
@@ -712,13 +740,19 @@ public sealed class FloatingWidgetForm : Form
         }
     }
 
-    private WidgetPosition CompactPosition() => new(Location.X + (Width - Dpi(300)) / 2, Location.Y);
+    private WidgetPosition CompactPosition() => WindowHelper.CompactAnchor(Bounds, HorizontalCompactSize, dockAlignment);
 
     private void CaptureMovedPosition()
     {
         dockScreen = Screen.FromControl(this);
         Location = WindowHelper.ClampPosition(dockScreen.WorkingArea, Size, Location);
-        preferredPosition = CompactPosition();
+        var alignment = WindowHelper.SideAlignment(dockScreen.WorkingArea, Bounds, Dpi(32));
+        var anchor = WindowHelper.CompactAnchor(Bounds, HorizontalCompactSize, alignment);
+        if (SideDocked && alignment == HorizontalAlignment.Center)
+            anchor = anchor with { Y = Top + (Height - HorizontalCompactSize.Height) / 2 };
+        preferredPosition = anchor;
+        dockAlignment = alignment;
+        UpdateIslandLayout();
         SavePosition();
     }
 
@@ -736,7 +770,8 @@ public sealed class FloatingWidgetForm : Form
 
     private void DockWidget(HorizontalAlignment alignment)
     {
-        preferredPosition = WindowHelper.DockPosition(dockScreen.WorkingArea, new Size(Dpi(300), Dpi(36)), alignment, Dpi(12));
+        dockAlignment = alignment;
+        preferredPosition = WindowHelper.DockPosition(dockScreen.WorkingArea, HorizontalCompactSize, alignment, Dpi(12));
         SetExpanded(false);
         UpdateIslandLayout();
         SavePosition();
@@ -745,19 +780,29 @@ public sealed class FloatingWidgetForm : Form
     protected override void OnLoad(EventArgs e)
     {
         base.OnLoad(e);
+        if (preferredPosition is { } position)
+            dockAlignment = WindowHelper.SideAlignment(dockScreen.WorkingArea,
+                new Rectangle(new Point(position.X, position.Y), HorizontalCompactSize), Dpi(32));
         UpdateIslandLayout();
     }
 
     private void SetExpanded(bool value)
     {
-        expanded = value;
-        pointerWasInside = PointerInsideNotch();
-        islandLayout.Visible = value;
-        notchHeader.Visible = !value;
-        UpdateIslandLayout();
-        ApplyWindowRegion();
-        Invalidate(true);
-        notchHeader.Invalidate();
+        if (changingLayout) return;
+        changingLayout = true;
+        try
+        {
+            expanded = value;
+            pointerWasInside = PointerInsideNotch();
+            islandLayout.Visible = value;
+            notchHeader.Visible = !value;
+            UpdateIslandLayout();
+            ApplyWindowRegion();
+            Invalidate(true);
+            notchHeader.Invalidate();
+        }
+        finally { changingLayout = false; }
+        RestoreTopLayer();
     }
 
     private bool PointerInsideNotch()
@@ -768,6 +813,7 @@ public sealed class FloatingWidgetForm : Form
 
     private void UpdateNotchInteraction()
     {
+        RestoreTopLayer();
         if (closing || dragging || settingsForm is not null || !Enabled) return;
         var inside = PointerInsideNotch();
         if (!inside && pointerWasInside) pointerLeftAt = Environment.TickCount64;
@@ -779,7 +825,7 @@ public sealed class FloatingWidgetForm : Form
     protected override void OnDeactivate(EventArgs e)
     {
         base.OnDeactivate(e);
-        if (!closing && !dragging && settingsForm is null && expanded) SetExpanded(false);
+        if (!closing && !dragging && !changingLayout && settingsForm is null && expanded) SetExpanded(false);
     }
 
     protected override bool ProcessCmdKey(ref Message message, Keys keyData)
@@ -802,21 +848,25 @@ public sealed class FloatingWidgetForm : Form
     private void UpdateIslandLayout()
     {
         var screen = dockScreen.WorkingArea;
-        var width = Math.Min(Dpi(expanded ? 440 : 300), screen.Width);
+        var width = Math.Min(Dpi(expanded ? SideDocked ? 320 : 440 : SideDocked ? 64 : 300), screen.Width);
         Padding = expanded ? new Padding(Dpi(16), Dpi(12), Dpi(16), Dpi(12)) : Padding.Empty;
-        notchHeader.Bounds = new Rectangle(Dpi(6), 0, Math.Max(1, width - Dpi(12)), Dpi(36));
+        notchHeader.Vertical = SideDocked;
+        notchHeader.Alignment = dockAlignment;
         if (!expanded)
         {
-            ClientSize = new Size(width, Dpi(36));
-            if (!dragging) Location = WindowHelper.FloatingPosition(screen, Size, Dpi(300), preferredPosition);
+            ClientSize = new Size(width, Math.Min(Dpi(SideDocked ? 196 : 36), screen.Height));
+            notchHeader.Bounds = SideDocked ? ClientRectangle : new Rectangle(Dpi(6), 0, Math.Max(1, width - Dpi(12)), Dpi(36));
+            if (!dragging) Location = WindowHelper.DockedPosition(screen, Size, HorizontalCompactSize, dockAlignment, preferredPosition);
+            ApplyWindowRegion();
+            notchHeader.Invalidate();
             return;
         }
         networks.SuspendLayout();
         // Settle the card rows before scrollbars can shrink the available width.
         networks.AutoScroll = false;
         var available = Math.Max(1, width - Padding.Horizontal);
-        var columns = Math.Clamp(available / Math.Max(1, Dpi(120)), 1, 3);
-        var maxRows = Math.Clamp((screen.Height - Dpi(230)) / Math.Max(1, Dpi(88)), 1, 3);
+        var columns = SideDocked ? 1 : Math.Clamp(available / Math.Max(1, Dpi(120)), 1, 3);
+        var maxRows = Math.Clamp((screen.Height - Dpi(SideDocked ? 290 : 230)) / Math.Max(1, Dpi(88)), 1, 3);
         var needsScroll = networks.Controls.Count > columns * maxRows;
         var networkSpace = Math.Max(1, available - (needsScroll ? SystemInformation.VerticalScrollBarWidth : 0));
         var index = 0;
@@ -826,19 +876,41 @@ public sealed class FloatingWidgetForm : Form
             button.Margin = new Padding(0, 0, ++index % columns == 0 ? 0 : Dpi(8), Dpi(8));
         }
         var hasProfiles = networks.Controls.Count > 0;
+        ConfigureActionLayout(hasProfiles);
         islandLayout.RowStyles[0].Height = Dpi(48);
         islandLayout.RowStyles[1].Height = Dpi(hasProfiles ? 28 : 8);
-        islandLayout.RowStyles[3].Height = Dpi(44);
+        islandLayout.RowStyles[3].Height = Dpi(SideDocked ? 84 : 44);
         islandLayout.RowStyles[4].Height = Dpi(58);
         islandLayout.RowStyles[5].Height = Dpi(showDetail ? 32 : 0);
-        var fixedHeight = Padding.Vertical + Dpi(48 + (hasProfiles ? 28 : 8) + 44 + 58 + 8 + (showDetail ? 32 : 0));
+        var fixedHeight = Padding.Vertical + Dpi(48 + (hasProfiles ? 28 : 8) + (SideDocked ? 84 : 44) + 58 + 8 + (showDetail ? 32 : 0));
         var rows = Math.Clamp((networks.Controls.Count + columns - 1) / columns, 1, maxRows);
         ClientSize = new Size(width, fixedHeight + (hasProfiles ? rows * Dpi(88) : Dpi(98)));
         islandLayout.PerformLayout();
         networks.ResumeLayout(true);
         networks.AutoScroll = true;
         networks.PerformLayout();
-        if (!dragging) Location = WindowHelper.FloatingPosition(screen, Size, Dpi(300), preferredPosition);
+        if (!dragging) Location = WindowHelper.DockedPosition(screen, Size, HorizontalCompactSize, dockAlignment, preferredPosition);
+    }
+
+    private void ConfigureActionLayout(bool hasProfiles)
+    {
+        actions.SuspendLayout();
+        actions.RowCount = SideDocked ? 2 : 1;
+        actions.RowStyles.Clear();
+        actions.RowStyles.Add(new RowStyle(SizeType.Percent, SideDocked ? 50 : 100));
+        if (SideDocked) actions.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
+        actions.ColumnStyles[0].Width = SideDocked ? 50 : hasProfiles ? 50 : 76;
+        actions.ColumnStyles[1].Width = SideDocked ? 0 : hasProfiles ? 26 : 0;
+        actions.ColumnStyles[2].Width = SideDocked ? 50 : 24;
+        actions.SetColumnSpan(cycle, SideDocked ? 3 : 1);
+        actions.SetColumnSpan(settingsButton, SideDocked ? 2 : 1);
+        actions.SetColumnSpan(refreshButton, SideDocked && !hasProfiles ? 3 : 1);
+        actions.SetCellPosition(cycle, new(0, 0));
+        actions.SetCellPosition(settingsButton, new(SideDocked ? 0 : 1, SideDocked ? 1 : 0));
+        actions.SetCellPosition(refreshButton, new(SideDocked && !hasProfiles ? 0 : 2, SideDocked ? 1 : 0));
+        cycle.Margin = new Padding(0, Dpi(4), SideDocked ? 0 : Dpi(4), Dpi(6));
+        refreshButton.Margin = new Padding(SideDocked && !hasProfiles ? 0 : Dpi(4), Dpi(4), 0, Dpi(6));
+        actions.ResumeLayout(true);
     }
 
     private void UpdatePulse()
@@ -856,7 +928,7 @@ public sealed class FloatingWidgetForm : Form
     private void ApplyWindowRegion()
     {
         if (ClientSize.Width < 2 || ClientSize.Height < 2) return;
-        using var path = CapsuleDrawing.Round(ClientRectangle, Dpi(expanded ? 20 : 18));
+        using var path = CapsuleDrawing.Round(ClientRectangle, Dpi(expanded ? 20 : SideDocked ? 32 : 18));
         var old = Region;
         Region = new Region(path);
         old?.Dispose();
@@ -876,7 +948,7 @@ public sealed class FloatingWidgetForm : Form
         var tint = current.State == ConnectionState.Failed ? Theme.Red : current.State == ConnectionState.Connecting ? Theme.Amber : Theme.Accent;
         var amount = pulseTimer.Enabled ? 0.35 + 0.25 * (Math.Sin(Environment.TickCount64 / 240d) + 1) / 2 : 0;
         using var path = CapsuleDrawing.Round(new RectangleF(0.75f, 0.75f, ClientSize.Width - 1.5f, ClientSize.Height - 1.5f),
-            Dpi(expanded ? 20 : 18));
+            Dpi(expanded ? 20 : SideDocked ? 32 : 18));
         using var border = new Pen(CapsuleDrawing.Blend(CapsuleDrawing.Border, tint, amount), Math.Max(1, DeviceDpi / 96f));
         e.Graphics.DrawPath(border, path);
     }

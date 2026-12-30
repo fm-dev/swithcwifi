@@ -10,7 +10,7 @@
     <ApplicationHighDpiMode>PerMonitorV2</ApplicationHighDpiMode>
     <AssemblyName>WiFiSwitcher</AssemblyName>
     <RootNamespace>WiFiSwitcher</RootNamespace>
-    <Version>1.1.0</Version>
+    <Version>1.2.0</Version>
     <Product>WiFi Switcher</Product>
     <Description>Floating WiFi profile switcher with optional application rules.</Description>
   </PropertyGroup>

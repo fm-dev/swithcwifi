@@ -1,5 +1,18 @@
 # Hasil verifikasi — 30 Desember 2026
 
+## Release 1.2.0
+
+Pembaruan ini menambahkan kapsul vertikal di sisi kiri/kanan, panel profil satu kolom, perpindahan kembali ke orientasi horizontal, dan pemulihan orientasi dari koordinat tersimpan. Pemulihan native topmost berjalan saat Pin aktif tanpa mengaktifkan widget; tray memulihkan jendela yang diminimalkan. Pin OFF dan hide manual tetap dihormati.
+
+- Pipeline release: `packaging/build-release.cmd`, build Release dengan `-warnaserror`, publish mandiri .NET 8.0.34, installer NSIS dan ZIP portable.
+- **119 tes lulus, 2 Native WLAN opt-in dilewati**. Hasil pipeline terbaru ditulis ke `artifacts/test-results/release-unit-ui.trx`; hasil pengembangan ada di `vertical-widget-ui.trx` dan `top-layer-ui.trx` pada folder yang sama.
+- Regresi orientasi mencakup sisi kiri/kanan dengan 0, 3 dan 13 profil, posisi monitor negatif, tombol tanpa teks terpotong, konfirmasi profil, dan perpindahan orientasi saat digeser.
+- Tes layer menurunkan jendela secara native lalu memastikan flag topmost dan urutan jendela pulih tanpa perubahan foreground. Posisi atas/kiri/kanan dengan opacity 100%, 95% dan 65% diperiksa.
+- Pemulihan tray dari keadaan minimized, hide manual dan Pin OFF diperiksa. Perubahan layout dilindungi dari deaktivasi sementara saat transisi panel.
+- Paket berada di `artifacts/releases/1.2.0/`, executable di `artifacts/release-publish/1.2.0/`. ZIP diekstrak kembali, executable dibandingkan dengan hasil publish dan SHA-256 disertakan.
+
+Perpindahan WiFi nyata, drag lintas monitor fisik, fullscreen eksklusif, dan instalasi/uninstall pada perangkat lain belum diuji untuk versi ini. Installer tetap memakai script yang sama. Paket belum ditandatangani digital.
+
 ## Release 1.1.0
 
 Widget terbaru menggunakan panel sesuai referensi desain, kartu dengan konfirmasi manual, kapsul ringkas tanpa area panel tambahan, drag bebas, posisi cepat kiri-tengah/tengah-atas/kanan-tengah, serta posisi tersimpan. Panel hanya dibuka lewat panah dan diringkas saat berpindah aplikasi. Widget tidak mengambil fokus saat tampil dan tidak masuk Alt+Tab.
