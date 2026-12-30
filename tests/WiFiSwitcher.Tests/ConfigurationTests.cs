@@ -53,6 +53,7 @@ public sealed class ConfigurationTests : IDisposable
         settings.Networks[1].Enabled = false;
         settings.Networks[2].Number = 9;
         settings.AlwaysOnTop = false;
+        settings.LightMode = true;
         settings.RunOnStartup = true;
         settings.EnableGlobalHotkeys = true;
         settings.WidgetOpacity = 0.78;
@@ -75,6 +76,19 @@ public sealed class ConfigurationTests : IDisposable
         Assert.Empty(result.Settings.Networks);
         Assert.True(result.Settings.AlwaysOnTop);
         Assert.False(result.Settings.RunOnStartup);
+        Assert.False(result.Settings.LightMode);
+    }
+
+    [Fact]
+    public void OlderConfigurationWithoutThemeKeepsDarkModeAndPreferences()
+    {
+        Directory.CreateDirectory(directory);
+        File.WriteAllText(SettingsPath, "{\"schemaVersion\":1,\"alwaysOnTop\":false,\"widgetOpacity\":0.8}");
+        var result = new ConfigurationService(SettingsPath).Load();
+        Assert.Null(result.Warning);
+        Assert.False(result.Settings.LightMode);
+        Assert.False(result.Settings.AlwaysOnTop);
+        Assert.Equal(0.8, result.Settings.WidgetOpacity);
     }
 
     [Theory]

@@ -4,10 +4,15 @@ namespace WiFiSwitcher.Controls;
 
 internal static class CapsuleDrawing
 {
-    internal static readonly Color Background = Color.FromArgb(11, 18, 22);
-    internal static readonly Color Surface = Color.FromArgb(22, 30, 35);
-    internal static readonly Color Border = Color.FromArgb(42, 56, 64);
-    internal static readonly Color Accent = Color.FromArgb(120, 232, 197);
+    internal static Color Background => Theme.LightMode ? Color.FromArgb(248, 251, 250) : Color.FromArgb(11, 18, 22);
+    internal static Color Surface => Theme.LightMode ? Color.FromArgb(235, 242, 240) : Color.FromArgb(22, 30, 35);
+    internal static Color Border => Theme.LightMode ? Color.FromArgb(192, 208, 203) : Color.FromArgb(42, 56, 64);
+    internal static Color Accent => Theme.LightMode ? Theme.Accent : Color.FromArgb(120, 232, 197);
+    internal static Color OnAccent => Theme.LightMode ? Color.White : Background;
+    internal static Color ActiveSurface => Theme.LightMode ? Color.FromArgb(221, 242, 231) : Color.FromArgb(21, 57, 46);
+    internal static Color SelectedSurface => Theme.LightMode ? Color.FromArgb(203, 232, 222) : Color.FromArgb(35, 69, 60);
+    internal static Color ActiveBorder => Theme.LightMode ? Color.FromArgb(104, 163, 138) : Color.FromArgb(43, 97, 78);
+    internal static Color Badge => Theme.LightMode ? Color.FromArgb(215, 229, 224) : Color.FromArgb(30, 43, 49);
 
     internal static GraphicsPath Round(RectangleF bounds, float radius)
     {
@@ -42,6 +47,7 @@ internal sealed class NotchHeader : Button
     internal Color StatusColor { get; set; } = Theme.Muted;
     internal string ConnectionLabel { get; set; } = "Terputus";
     internal bool Connected { get; set; }
+    internal int? ProfileNumber { get; set; }
     internal bool Vertical { get; set; }
     internal HorizontalAlignment Alignment { get; set; } = HorizontalAlignment.Center;
 
@@ -95,19 +101,19 @@ internal sealed class NotchHeader : Button
     private void PaintVertical(Graphics graphics, float scale)
     {
         var center = Width / 2f;
-        CapsuleDrawing.Signal(graphics, new RectangleF(center - 10 * scale, 17 * scale, 20 * scale, 17 * scale), StatusColor, Connected);
-        TextRenderer.DrawText(graphics, Text.Replace("-", "-\n"), Font,
-            new Rectangle((int)(6 * scale), (int)(46 * scale), Width - (int)(12 * scale), Height - (int)(120 * scale)), ForeColor,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak |
-            TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        CapsuleDrawing.Signal(graphics, new RectangleF(center - 9 * scale, 13 * scale, 18 * scale, 15 * scale), StatusColor, Connected);
+        var badge = new RectangleF(center - 12 * scale, 42 * scale, 24 * scale, 24 * scale);
+        using var badgeFill = new SolidBrush(CapsuleDrawing.Surface);
+        graphics.FillEllipse(badgeFill, badge);
+        using var numberFont = new Font(Font.FontFamily, 9.5f, FontStyle.Bold);
+        TextRenderer.DrawText(graphics, ProfileNumber?.ToString() ?? "—", numberFont, Rectangle.Round(badge),
+            Connected ? CapsuleDrawing.Accent : Theme.Muted,
+            TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine |
+            TextFormatFlags.EndEllipsis | TextFormatFlags.NoPadding);
         using var dot = new SolidBrush(StatusColor);
-        graphics.FillEllipse(dot, center - 2 * scale, Height - 65 * scale, 4 * scale, 4 * scale);
-        using var statusFont = new Font(Font.FontFamily, 7.5f);
-        TextRenderer.DrawText(graphics, ConnectionLabel, statusFont,
-            new Rectangle((int)(3 * scale), Height - (int)(55 * scale), Width - (int)(6 * scale), (int)(20 * scale)), StatusColor,
-            TextFormatFlags.HorizontalCenter | TextFormatFlags.SingleLine | TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+        graphics.FillEllipse(dot, center - 2 * scale, 83 * scale, 4 * scale, 4 * scale);
         var direction = Alignment == HorizontalAlignment.Left ? 1 : -1;
-        var arrowY = Height - 19 * scale;
+        var arrowY = Height - 17 * scale;
         using var arrow = new Pen(Theme.Muted, 1.4f * scale) { StartCap = LineCap.Round, EndCap = LineCap.Round };
         graphics.DrawLines(arrow, new PointF[] { new(center - direction * 2 * scale, arrowY - 4 * scale),
             new(center + direction * 2 * scale, arrowY), new(center - direction * 2 * scale, arrowY + 4 * scale) });
@@ -159,7 +165,7 @@ public class CapsuleButton : Button
     {
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         var fill = Enabled ? BackColor : CapsuleDrawing.Surface;
-        if (Enabled && hovered) fill = CapsuleDrawing.Blend(fill, pressed ? Color.Black : Color.White, pressed ? 0.16 : 0.09);
+        if (Enabled && hovered) fill = CapsuleDrawing.Blend(fill, pressed || Theme.LightMode ? Color.Black : Color.White, pressed ? 0.16 : 0.09);
         var border = Enabled ? FlatAppearance.BorderColor : CapsuleDrawing.Border;
         var bounds = new RectangleF(0.75f, 0.75f, Width - 1.5f, Height - 1.5f);
         using var path = CapsuleDrawing.Round(bounds, CornerRadius * DeviceDpi / 96f);
@@ -204,7 +210,7 @@ internal sealed class CapsuleToggle : CheckBox
         using var path = CapsuleDrawing.Round(track, 9 * scale);
         using var brush = new SolidBrush(Checked && Enabled ? CapsuleDrawing.Accent : CapsuleDrawing.Border);
         e.Graphics.FillPath(brush, path);
-        using var thumb = new SolidBrush(Checked && Enabled ? CapsuleDrawing.Background : Theme.Text);
+        using var thumb = new SolidBrush(Checked && Enabled ? CapsuleDrawing.OnAccent : Theme.LightMode ? Color.White : Theme.Text);
         e.Graphics.FillEllipse(thumb, track.X + (Checked ? 18 : 2) * scale, track.Y + 2 * scale, 14 * scale, 14 * scale);
         if (Focused && ShowFocusCues)
         {
@@ -232,7 +238,7 @@ internal sealed class WiFiSymbol : Control
         e.Graphics.SmoothingMode = SmoothingMode.AntiAlias;
         var size = Math.Min(Width, Height);
         using var path = CapsuleDrawing.Round(new RectangleF(0, (Height - size) / 2f, size, size), 10 * scale);
-        using var fill = new SolidBrush(Connected ? Color.FromArgb(21, 57, 46) : CapsuleDrawing.Surface);
+        using var fill = new SolidBrush(Connected ? CapsuleDrawing.ActiveSurface : CapsuleDrawing.Surface);
         e.Graphics.FillPath(fill, path);
         CapsuleDrawing.Signal(e.Graphics, new RectangleF((size - 18 * scale) / 2f, (Height - 14 * scale) / 2f,
             18 * scale, 15 * scale), Connected ? CapsuleDrawing.Accent : Theme.Muted, Connected);

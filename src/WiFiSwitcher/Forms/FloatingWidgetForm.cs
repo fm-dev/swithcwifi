@@ -21,7 +21,6 @@ public sealed class FloatingWidgetForm : Form
     private readonly System.Windows.Forms.Timer autoTimer = new() { Interval = 250 };
     private readonly AutoSwitchCoordinator automation;
     private readonly CheckBox autoSwitch = new CapsuleToggle { Name = "AutoSwitchToggle" };
-    private readonly Button pauseAuto = IslandButton("Jeda", 56);
     private readonly System.Windows.Forms.Timer pulseTimer = new() { Interval = 50 };
     private readonly System.Windows.Forms.Timer notchTimer = new() { Interval = 100 };
     private readonly NotchHeader notchHeader = new();
@@ -30,6 +29,8 @@ public sealed class FloatingWidgetForm : Form
     private readonly Label autoStatus = new() { Dock = DockStyle.Fill, AutoEllipsis = true, Name = "AutoSwitchStatus", ForeColor = Theme.Muted, Margin = Padding.Empty };
     private readonly ToolTip tooltips = new() { AutoPopDelay = 15000 };
     private readonly NotifyIcon tray = new();
+    private readonly ToolStripMenuItem lightTheme = new("Light mode") { Name = "LightTheme" };
+    private readonly ToolStripMenuItem darkTheme = new("Dark mode") { Name = "DarkTheme" };
     private readonly FlowLayoutPanel networks = new();
     private readonly EmptyNetworkPanel emptyNetworks = new();
     private readonly WiFiSymbol signalIcon = new();
@@ -76,6 +77,7 @@ public sealed class FloatingWidgetForm : Form
         this.hotkeys = hotkeys;
         this.startup = startup;
         settings = loaded.Settings;
+        Theme.LightMode = settings.LightMode;
         preferredPosition = settings.WidgetPosition;
         dockScreen = settings.WidgetPosition is { } saved
             ? Screen.FromPoint(new Point(saved.X, saved.Y)) : Screen.PrimaryScreen!;
@@ -99,6 +101,7 @@ public sealed class FloatingWidgetForm : Form
         Padding = new Padding(16, 12, 16, 12);
         BuildLayout();
         BuildTray();
+        Theme.Apply(this, widget: true);
         notchTimer.Tick += (_, _) => UpdateNotchInteraction();
         VisibleChanged += (_, _) =>
         {
@@ -194,15 +197,16 @@ public sealed class FloatingWidgetForm : Form
         };
         pinButton.Font = new Font(Font.FontFamily, 7.5f);
         pinButton.Margin = new Padding(0, 10, 6, 14);
-        var hide = IslandButton("−", 24);
-        hide.AccessibleName = "Sembunyikan ke system tray";
-        hide.Click += (_, _) => Hide();
+        var collapse = IslandButton("−", 24);
+        collapse.Name = "CollapseWidgetButton";
+        collapse.AccessibleName = "Ringkas kembali ke kapsul";
+        collapse.Click += (_, _) => SetExpanded(false);
         var exit = IslandButton("×", 24);
         exit.AccessibleName = "Keluar dari WiFi Switcher";
         exit.Click += (_, _) => Close();
-        tooltips.SetToolTip(hide, "Sembunyikan; buka kembali melalui system tray");
+        tooltips.SetToolTip(collapse, "Ringkas kembali ke kapsul di posisi semula");
         tooltips.SetToolTip(exit, "Keluar");
-        foreach (var button in new[] { pinButton, hide, exit })
+        foreach (var button in new[] { pinButton, collapse, exit })
         {
             button.Dock = DockStyle.Fill;
             button.Margin = new Padding(0, 10, 6, 14);
@@ -221,7 +225,7 @@ public sealed class FloatingWidgetForm : Form
         header.Controls.Add(signalIcon, 0, 0);
         header.Controls.Add(identity, 1, 0);
         header.Controls.Add(pinButton, 2, 0);
-        header.Controls.Add(hide, 3, 0);
+        header.Controls.Add(collapse, 3, 0);
         header.Controls.Add(exit, 4, 0);
         root.Controls.Add(header, 0, 0);
         header.Paint += (_, e) => PaintSeparator(header, e);
@@ -288,28 +292,27 @@ public sealed class FloatingWidgetForm : Form
         autoSwitch.CheckedChanged += (_, _) =>
         {
             if (renderingAutoState || closing) return;
+            if (autoSwitch.Checked && automation.IsPaused)
+            {
+                automation.Resume();
+                return;
+            }
             var updated = settings.Copy();
             updated.AutoSwitch.Enabled = autoSwitch.Checked;
             try { SaveSettings(updated); }
             catch (OperationCanceledException) { RenderAutoState(); }
             catch (Exception ex) { ShowError(ex.Message); RenderAutoState(); }
         };
-        pauseAuto.Click += (_, _) => { if (automation.IsPaused) automation.Resume(); else automation.Pause(); };
         var autoActions = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, ColumnCount = 3, RowCount = 1, Margin = Padding.Empty,
+            Dock = DockStyle.Fill, ColumnCount = 2, RowCount = 1, Margin = Padding.Empty,
             Padding = new Padding(0, 8, 0, 0), Name = "WidgetAutomation"
         };
         autoActions.RowStyles.Add(new RowStyle(SizeType.Percent, 100));
         autoActions.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
-        autoActions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 50));
-        autoActions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 56));
+        autoActions.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 42));
         autoSwitch.Dock = DockStyle.Fill;
-        autoSwitch.Margin = new Padding(0, 14, 8, 14);
-        pauseAuto.Dock = DockStyle.Fill;
-        pauseAuto.Font = new Font(Font.FontFamily, 7.5f);
-        pauseAuto.Margin = new Padding(4, 14, 0, 14);
-        ((CapsuleButton)pauseAuto).CornerRadius = 100;
+        autoSwitch.Margin = new Padding(0, 14, 0, 14);
         var autoIdentity = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Margin = Padding.Empty };
         autoIdentity.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
         autoIdentity.RowStyles.Add(new RowStyle(SizeType.Percent, 50));
@@ -324,7 +327,6 @@ public sealed class FloatingWidgetForm : Form
         autoIdentity.Controls.Add(autoStatus, 0, 1);
         autoActions.Controls.Add(autoIdentity, 0, 0);
         autoActions.Controls.Add(autoSwitch, 1, 0);
-        autoActions.Controls.Add(pauseAuto, 2, 0);
         autoActions.Paint += (_, e) => PaintSeparator(autoActions, e, true);
         root.Controls.Add(autoActions, 0, 4);
         detail.Visible = false;
@@ -359,6 +361,12 @@ public sealed class FloatingWidgetForm : Form
         positionMenu.DropDownItems.Add("Tengah atas", null, (_, _) => DockWidget(HorizontalAlignment.Center));
         positionMenu.DropDownItems.Add("Kanan tengah", null, (_, _) => DockWidget(HorizontalAlignment.Right));
         menu.Items.Add(positionMenu);
+        var themeMenu = new ToolStripMenuItem("Tema");
+        lightTheme.Click += (_, _) => SetLightMode(true);
+        darkTheme.Click += (_, _) => SetLightMode(false);
+        themeMenu.DropDownItems.AddRange([lightTheme, darkTheme]);
+        menu.Items.Add(themeMenu);
+        menu.Opening += (_, _) => themeMenu.Enabled = settingsForm is null;
         menu.Items.Add(new ToolStripSeparator());
         menu.Items.Add("Keluar", null, (_, _) => Close());
         tray.Icon = Icon;
@@ -391,13 +399,36 @@ public sealed class FloatingWidgetForm : Form
 
     private void ApplyAppearance()
     {
+        Theme.LightMode = settings.LightMode;
+        Theme.Apply(this, widget: true);
+        lightTheme.Checked = settings.LightMode;
+        darkTheme.Checked = !settings.LightMode;
+        tooltips.BackColor = Theme.Surface;
+        tooltips.ForeColor = Theme.Text;
         Opacity = settings.WidgetOpacity;
         TopMost = settings.AlwaysOnTop;
         RestoreTopLayer();
         pinButton.Text = settings.AlwaysOnTop ? "Pin ✓" : "Pin";
         pinButton.ForeColor = settings.AlwaysOnTop ? CapsuleDrawing.Accent : Theme.Muted;
-        pinButton.BackColor = settings.AlwaysOnTop ? Color.FromArgb(21, 57, 46) : CapsuleDrawing.Surface;
+        pinButton.BackColor = settings.AlwaysOnTop ? CapsuleDrawing.ActiveSurface : CapsuleDrawing.Surface;
         pinButton.FlatAppearance.BorderSize = 0;
+        RenderStatus();
+        RenderAutoState();
+        detail.ForeColor = failureVisible ? Theme.Red : Theme.Muted;
+        UpdateEnabled();
+    }
+
+    private void SetLightMode(bool light)
+    {
+        var updated = settings.Copy();
+        updated.LightMode = light;
+        try
+        {
+            configuration.Save(updated);
+            settings = updated;
+            ApplyAppearance();
+        }
+        catch (Exception ex) { ShowError("Tema gagal disimpan: " + ex.Message); }
     }
 
     private void ConfigureHotkeys()
@@ -496,6 +527,8 @@ public sealed class FloatingWidgetForm : Form
         };
         notchHeader.StatusColor = indicator.ForeColor;
         notchHeader.Connected = current.State == ConnectionState.Connected;
+        notchHeader.ProfileNumber = networks.Controls.OfType<NetworkButton>()
+            .FirstOrDefault(button => IsConnected(button.Assignment))?.Assignment.Number;
         notchHeader.ConnectionLabel = current.State switch
         {
             ConnectionState.Connected => "Terhubung",
@@ -505,8 +538,9 @@ public sealed class FloatingWidgetForm : Form
         };
         signalIcon.Connected = notchHeader.Connected;
         signalIcon.Invalidate();
-        notchHeader.AccessibleDescription = indicator.AccessibleName;
-        tooltips.SetToolTip(notchHeader, indicator.Text + "\nGeser untuk memindahkan · Klik panah untuk membuka · Klik kanan untuk posisi");
+        var profileDescription = notchHeader.ProfileNumber is { } number ? $"Profil {number} · {indicator.AccessibleName}" : indicator.AccessibleName;
+        notchHeader.AccessibleDescription = profileDescription;
+        tooltips.SetToolTip(notchHeader, profileDescription + "\nGeser untuk memindahkan · Klik panah untuk membuka · Klik kanan untuk posisi");
         notchHeader.Invalidate();
         UpdatePulse();
         Invalidate();
@@ -531,7 +565,7 @@ public sealed class FloatingWidgetForm : Form
         cycle.AccessibleName = cycle.Text;
         tooltips.SetToolTip(cycle, cycle.Text);
         cycle.BackColor = CapsuleDrawing.Accent;
-        cycle.ForeColor = CapsuleDrawing.Background;
+        cycle.ForeColor = CapsuleDrawing.OnAccent;
         cycle.FlatAppearance.BorderColor = CapsuleDrawing.Accent;
         settingsButton.Visible = hasProfiles;
         networks.Enabled = manualEnabled;
@@ -610,7 +644,7 @@ public sealed class FloatingWidgetForm : Form
         if (updated.AutoSwitch.Enabled && !updated.AutoSwitch.ConnectionImpactAcknowledged)
         {
             if (MessageBox.Show(this,
-                "Auto Switch mengganti WiFi untuk seluruh komputer saat aplikasi aktif berubah. Query/transaksi SQL, VPN, API dan download dapat terputus. Aktifkan hanya pada jaringan yang diizinkan; gunakan Pause sebelum pekerjaan penting.\n\nAktifkan Auto Switch?",
+                "Auto Switch mengganti WiFi untuk seluruh komputer saat aplikasi aktif berubah. Query/transaksi SQL, VPN, API dan download dapat terputus. Aktifkan hanya pada jaringan yang diizinkan; matikan toggle Auto Switch sebelum pekerjaan penting.\n\nAktifkan Auto Switch?",
                 "Aktifkan Auto Switch", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
                 throw new OperationCanceledException("Auto Switch belum diaktifkan.");
             updated.AutoSwitch.ConnectionImpactAcknowledged = true;
@@ -649,20 +683,20 @@ public sealed class FloatingWidgetForm : Form
     private void RenderAutoState()
     {
         renderingAutoState = true;
-        autoSwitch.Checked = settings.AutoSwitch.Enabled;
+        autoSwitch.Checked = settings.AutoSwitch.Enabled && !automation.IsPaused;
         renderingAutoState = false;
-        pauseAuto.Enabled = settings.AutoSwitch.Enabled && !closing;
-        pauseAuto.Text = automation.IsPaused ? "Lanjut" : "Jeda";
+        autoSwitch.AccessibleDescription = autoSwitch.Checked ? "Mode otomatis aktif" : "Mode manual aktif";
+        tooltips.SetToolTip(autoSwitch, autoSwitch.Checked ? "Matikan untuk mode manual" : "Aktifkan mode otomatis");
         var rule = ApplicationRuleService.Match(settings.AutoSwitch, automation.ActiveApplication);
         var target = rule is null ? null : settings.Networks.FirstOrDefault(n => n.Enabled && n.ProfileName == rule.TargetProfileName &&
             (rule.TargetInterfaceId is null || n.InterfaceId == rule.TargetInterfaceId));
-        autoStatus.Text = !settings.AutoSwitch.Enabled ? "Manual mode • Off" : automation.IsPaused ? "Dijeda • Pilihan manual" :
+        autoStatus.Text = !settings.AutoSwitch.Enabled ? "Manual mode • Off" : automation.IsPaused ? "Manual mode • Pilihan manual" :
             automation.Error is not null ? "Error • " + automation.Error : automation.ActiveApplication is null ? "Auto mode • Menunggu aplikasi" :
             $"{rule?.DisplayName ?? automation.ActiveApplication.DisplayName} → {target?.DisplayName ?? "Tanpa aturan"}";
         autoStatus.ForeColor = automation.State switch
         {
             AutoSwitchState.Error => Theme.Red,
-            AutoSwitchState.Paused or AutoSwitchState.Connecting => Theme.Amber,
+            AutoSwitchState.Connecting => Theme.Amber,
             AutoSwitchState.Monitoring => CapsuleDrawing.Accent,
             _ => Theme.Muted
         };
@@ -848,13 +882,13 @@ public sealed class FloatingWidgetForm : Form
     private void UpdateIslandLayout()
     {
         var screen = dockScreen.WorkingArea;
-        var width = Math.Min(Dpi(expanded ? SideDocked ? 320 : 440 : SideDocked ? 64 : 300), screen.Width);
+        var width = Math.Min(Dpi(expanded ? SideDocked ? 320 : 440 : SideDocked ? 44 : 300), screen.Width);
         Padding = expanded ? new Padding(Dpi(16), Dpi(12), Dpi(16), Dpi(12)) : Padding.Empty;
         notchHeader.Vertical = SideDocked;
         notchHeader.Alignment = dockAlignment;
         if (!expanded)
         {
-            ClientSize = new Size(width, Math.Min(Dpi(SideDocked ? 196 : 36), screen.Height));
+            ClientSize = new Size(width, Math.Min(Dpi(SideDocked ? 124 : 36), screen.Height));
             notchHeader.Bounds = SideDocked ? ClientRectangle : new Rectangle(Dpi(6), 0, Math.Max(1, width - Dpi(12)), Dpi(36));
             if (!dragging) Location = WindowHelper.DockedPosition(screen, Size, HorizontalCompactSize, dockAlignment, preferredPosition);
             ApplyWindowRegion();

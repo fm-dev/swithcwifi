@@ -44,7 +44,8 @@ internal sealed class ApplicationPickerForm : Form
         Controls.Add(layout);
         AcceptButton = select;
         CancelButton = cancel;
-        Shown += (_, _) => RefreshApplications();
+        Theme.Apply(this);
+        Shown += (_, _) => { Theme.Apply(this); RefreshApplications(); };
     }
 
     private void RefreshApplications()

@@ -30,9 +30,9 @@ public sealed class NetworkButton : CapsuleButton
     {
         IsActive = active;
         IsSelected = selected;
-        BackColor = selected ? Color.FromArgb(35, 69, 60) : active ? Color.FromArgb(21, 57, 46) : CapsuleDrawing.Surface;
+        BackColor = selected ? CapsuleDrawing.SelectedSurface : active ? CapsuleDrawing.ActiveSurface : CapsuleDrawing.Surface;
         ForeColor = Theme.Text;
-        FlatAppearance.BorderColor = selected ? CapsuleDrawing.Accent : active ? Color.FromArgb(43, 97, 78) : CapsuleDrawing.Border;
+        FlatAppearance.BorderColor = selected ? CapsuleDrawing.Accent : active ? CapsuleDrawing.ActiveBorder : CapsuleDrawing.Border;
         FlatAppearance.BorderSize = 1;
         AccessibleDescription = active ? "Terhubung, dikonfirmasi Windows" : selected ? "Dipilih; tekan Alihkan untuk menghubungkan" : "Siap dialihkan";
         Invalidate();
@@ -43,11 +43,11 @@ public sealed class NetworkButton : CapsuleButton
         var scale = DeviceDpi / 96f;
         var accent = CapsuleDrawing.Accent;
         var badge = new RectangleF(10 * scale, 10 * scale, 21 * scale, 21 * scale);
-        using var badgeFill = new SolidBrush(IsSelected && Enabled ? accent : Color.FromArgb(30, 43, 49));
+        using var badgeFill = new SolidBrush(IsSelected && Enabled ? accent : CapsuleDrawing.Badge);
         graphics.FillEllipse(badgeFill, badge);
         using var caption = new Font(Font.FontFamily, 7.5f);
         TextRenderer.DrawText(graphics, Assignment.Number.ToString(), caption, Rectangle.Round(badge),
-            IsSelected && Enabled ? CapsuleDrawing.Background : Theme.Muted,
+            IsSelected && Enabled ? CapsuleDrawing.OnAccent : Theme.Muted,
             TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.SingleLine | TextFormatFlags.NoPadding);
         using var status = new SolidBrush(Enabled ? accent : Theme.Muted);
         if (IsSelected)

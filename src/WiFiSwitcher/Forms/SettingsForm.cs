@@ -25,6 +25,7 @@ public sealed class SettingsForm : Form
     private readonly CheckBox startup = new() { Text = "Jalankan saat masuk Windows", AutoSize = true };
     private readonly NumericUpDown opacity = new() { Minimum = 35, Maximum = 100, Width = 65 };
     private readonly NumericUpDown refreshInterval = new() { Minimum = 1, Maximum = 60, Width = 60 };
+    private readonly ComboBox colorMode = new() { Name = "ColorMode", AccessibleName = "Tema tampilan", DropDownStyle = ComboBoxStyle.DropDownList, Width = 130 };
     private readonly Label message = new() { AutoSize = false, Dock = DockStyle.Fill, ForeColor = Theme.Muted };
     private readonly Button refresh = Theme.Button("Muat ulang profil", 145);
     private readonly Button saveButton = Theme.Button("Simpan", 100);
@@ -37,6 +38,7 @@ public sealed class SettingsForm : Form
         this.wifi = wifi;
         this.save = save;
         draft = settings.Copy();
+        Theme.LightMode = settings.LightMode;
         Text = "Pengaturan · WiFi Switcher";
         Icon = AppBranding.Icon;
         Font = new Font("Segoe UI", 10);
@@ -53,11 +55,14 @@ public sealed class SettingsForm : Form
         startup.Checked = draft.RunOnStartup;
         opacity.Value = (decimal)(draft.WidgetOpacity * 100);
         refreshInterval.Value = draft.RefreshIntervalSeconds;
+        colorMode.Items.AddRange(["Dark mode", "Light mode"]);
+        colorMode.SelectedIndex = draft.LightMode ? 1 : 0;
         autoSwitch.Checked = draft.AutoSwitch.Enabled;
         focusDwell.Value = draft.AutoSwitch.FocusDwellMilliseconds;
         switchInterval.Value = draft.AutoSwitch.MinSwitchIntervalSeconds;
         BuildLayout();
-        Shown += async (_, _) => await RefreshProfilesAsync();
+        Theme.Apply(this);
+        Shown += async (_, _) => { Theme.Apply(this); await RefreshProfilesAsync(); };
         refresh.Click += async (_, _) => await RefreshProfilesAsync();
         saveButton.Click += (_, _) => SaveSettings();
         FormClosing += (_, _) => lifetime.Cancel();
@@ -110,7 +115,7 @@ public sealed class SettingsForm : Form
         grid.DefaultCellStyle = new DataGridViewCellStyle
         {
             BackColor = Theme.Background, ForeColor = Theme.Text,
-            SelectionBackColor = Color.FromArgb(49, 65, 82), SelectionForeColor = Theme.Text,
+            SelectionBackColor = Theme.Selection, SelectionForeColor = Theme.Text,
             Padding = new Padding(4), NullValue = ""
         };
         grid.RowTemplate.Height = 36;
@@ -142,7 +147,14 @@ public sealed class SettingsForm : Form
             e.Cancel = true;
             ShowMessage("Nomor harus berupa bilangan bulat positif atau kosong untuk profil nonaktif.", true);
         };
-        var tabs = new TabControl { Dock = DockStyle.Fill, Name = "SettingsTabs" };
+        var tabs = new TabControl { Dock = DockStyle.Fill, Name = "SettingsTabs", DrawMode = TabDrawMode.OwnerDrawFixed };
+        tabs.DrawItem += (_, e) =>
+        {
+            using var background = new SolidBrush(e.Index == tabs.SelectedIndex ? Theme.Selection : Theme.Surface);
+            e.Graphics.FillRectangle(background, e.Bounds);
+            TextRenderer.DrawText(e.Graphics, tabs.TabPages[e.Index].Text, tabs.Font, e.Bounds, Theme.Text,
+                TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter);
+        };
         var profileTab = new TabPage("Profil WiFi") { BackColor = Theme.Background };
         profileTab.Controls.Add(grid);
         var applicationTab = new TabPage("Aturan aplikasi") { BackColor = Theme.Background };
@@ -155,7 +167,7 @@ public sealed class SettingsForm : Form
         options.Controls.AddRange([pin, startup, hotkeys]);
         layout.Controls.Add(options, 0, 3);
         var appearance = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
-        appearance.Controls.AddRange([Theme.Label("Opacity (%)"), opacity, Theme.Label("     Perbarui setiap (detik)"), refreshInterval]);
+        appearance.Controls.AddRange([Theme.Label("Tema"), colorMode, Theme.Label("Opacity (%)"), opacity, Theme.Label("Perbarui (detik)"), refreshInterval]);
         layout.Controls.Add(appearance, 0, 4);
         layout.Controls.Add(message, 0, 5);
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false };
@@ -217,6 +229,7 @@ public sealed class SettingsForm : Form
             if (draft.SelectedInterfaceId is null)
                 throw new ArgumentException("Pilih adapter WiFi untuk widget terlebih dahulu.");
             draft.AlwaysOnTop = pin.Checked;
+            draft.LightMode = colorMode.SelectedIndex == 1;
             draft.RunOnStartup = startup.Checked;
             draft.EnableGlobalHotkeys = hotkeys.Checked;
             draft.WidgetOpacity = (double)opacity.Value / 100;
@@ -305,7 +318,7 @@ public sealed class SettingsForm : Form
         };
         buttons.Controls.AddRange([running, browse, remove]);
         layout.Controls.Add(buttons, 0, 3);
-        var note = Theme.Label("Berlaku ke seluruh komputer: koneksi SQL, VPN, API atau download bisa terputus.\nKlik WiFi manual menjeda Auto Switch sampai Resume. Target nonaktif/tidak tersedia tidak dijalankan.", true);
+        var note = Theme.Label("Berlaku ke seluruh komputer: koneksi SQL, VPN, API atau download bisa terputus.\nPilihan WiFi manual mematikan toggle; aktifkan lagi untuk mode otomatis. Target tidak tersedia tidak dijalankan.", true);
         note.AutoSize = false;
         note.Dock = DockStyle.Fill;
         layout.Controls.Add(note, 0, 4);
